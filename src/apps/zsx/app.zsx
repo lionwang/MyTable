@@ -1,0 +1,75 @@
+/// <reference path="../../src/zsh/ts/zsh.d.ts" />
+//
+// The zsx demo: HTML-style tags, a user component (Card) and a native
+// component (<stat-card>, registered in main.zig) in one markup. The file
+// compiles to plain JS at build time (scripts/build_component.mjs takes
+// .zsx like .tsx), runs on the QuickJS engine thread and is rendered by
+// zui through the JSON bridge.
+//
+//   zig build zsx          run the window
+//   zig build zsx-check    headless check
+
+function Card(props: { title: string; children: any }) {
+  return (
+    <div style={{ background: "#181825", borderRadius: 12, padding: 16, gap: 10, flexGrow: 1 }}>
+      {/* margin: 0 resets the h3's default - the CSS way */}
+      <h3 style={{ color: "#cba6f7", margin: 0 }}>{props.title}</h3>
+      <div style={{ gap: 8 }}>{props.children}</div>
+    </div>
+  );
+}
+
+export function App() {
+  // Setup runs once: this is where signals live.
+  const count = signal(0);
+  const email = signal("");
+
+  // The render closure re-runs whenever the signals it reads change.
+  return () => (
+    <div style={{ flexGrow: 1, backgroundColor: "#1e1e2e", padding: 28, gap: 14 }}>
+      <h1 style={{ color: "#cdd6f4" }}>zsx</h1>
+      <p style={{ color: "#a6adc8" }}>
+        HTML-style tags, user components and native ones in one markup.
+      </p>
+
+      {/* native component, registered in main.zig */}
+      <div style={{ flexDirection: "row", gap: 12 }}>
+        <stat-card label="Clicks" value={String(count())} />
+        <stat-card label="Email" value={email() || "—"} />
+      </div>
+
+      {/* user component */}
+      <Card title="Counter">
+        <div style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
+          <button onClick={() => count.set(count() - 1)}>- 1</button>
+          <strong style={{ color: "#cdd6f4", fontSize: 22 }}>{count()}</strong>
+          <button onClick={() => count.set(count() + 1)}>+ 1</button>
+        </div>
+      </Card>
+
+      <Card title="Mailing list">
+        <input
+          key="email"
+          value={email()}
+          onInput={(text) => email.set(text)}
+          placeholder="you@example.com"
+        />
+        <button variant="primary" onClick={() => zsh.log("subscribe: " + email())}>Subscribe</button>
+      </Card>
+
+      <Card title="The markup">
+        <ul style={{ color: "#a6adc8" }}>
+          <li>built-in tags: div, p, h1..h6, ul, table, a, code…</li>
+          <li>user components: Card above</li>
+          <li>native components: {"<stat-card>"} (registered in main.zig)</li>
+        </ul>
+        <hr />
+        <p style={{ color: "#a6adc8" }}>
+          Rendered by <em>zui</em>, scripted with <code>QuickJS</code>.
+        </p>
+      </Card>
+    </div>
+  );
+}
+
+mount(App);

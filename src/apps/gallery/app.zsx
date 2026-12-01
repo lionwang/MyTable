@@ -1,0 +1,611 @@
+/// <reference path="../../ui/../zsx/ts/zsx.d.ts" />
+///
+/// The shadcn/ui-style component gallery: one card per component group,
+/// exercising the TSX design system in `src/ui/`. Toggle light/dark in the
+/// header; overlays render through the OverlayHost at the root.
+
+import {
+  theme,
+  setThemeMode,
+  currentThemeMode,
+  Button,
+  Badge,
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+  CardFooter,
+  Alert,
+  AlertTitle,
+  AlertDescription,
+  Progress,
+  Avatar,
+  Separator,
+  Skeleton,
+  H1,
+  H2,
+  H3,
+  P,
+  Muted,
+  Blockquote,
+  InlineCode,
+  AspectRatio,
+  Input,
+  Textarea,
+  Checkbox,
+  Switch,
+  RadioGroup,
+  Select,
+  Combobox,
+  Slider,
+  InputOTP,
+  Toggle,
+  ToggleGroup,
+  Form,
+  FormField,
+  Tabs,
+  Accordion,
+  Collapsible,
+  Breadcrumb,
+  Pagination,
+  Command,
+  DropdownMenu,
+  ContextMenu,
+  Menubar,
+  NavigationMenu,
+  Sidebar,
+  Dialog,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+  DialogCloseButton,
+  AlertDialog,
+  Sheet,
+  Drawer,
+  Popover,
+  Tooltip,
+  HoverCard,
+  DataTable,
+  Calendar,
+  DatePicker,
+  Carousel,
+  Resizable,
+  ScrollArea,
+  Chart,
+  toast,
+  Toaster,
+  OverlayHost,
+  Icon,
+} from "../../ui/index";
+
+function Section(props: { title: string; description?: string; children?: Child[] }) {
+  return (
+    <Card style={{ flexShrink: 0 }}>
+      <CardHeader>
+        <CardTitle>
+          <Text value={props.title} />
+        </CardTitle>
+        {props.description ? (
+          <CardDescription>
+            <Text value={props.description} />
+          </CardDescription>
+        ) : null}
+      </CardHeader>
+      <CardContent>{props.children || []}</CardContent>
+    </Card>
+  );
+}
+
+function Row(props: { children?: Child[]; wrap?: boolean; style?: Style }) {
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        wrap: props.wrap !== false,
+        gap: 10,
+        ...(props.style || {}),
+      }}
+    >
+      {props.children || []}
+    </View>
+  );
+}
+
+export function App() {
+  const dialogOpen = signal(false);
+  const alertOpen = signal(false);
+  const sheetOpen = signal(false);
+  const drawerOpen = signal(false);
+  const check1 = signal(true);
+  const switch1 = signal(true);
+  const radio = signal("b");
+  const selectValue = signal("mysql");
+  const comboValue = signal("");
+  const sliderValue = signal(40);
+  const otp = signal("");
+  const tabValue = signal("overview");
+  const accordionValue = signal("shipping");
+  const page = signal(1);
+  const date = signal("");
+  const name = signal("");
+  const email = signal("");
+  const toggleValue = signal("bold");
+
+  const tableRows = [
+    { name: "orders", engine: "DuckDB", rows: 1204, size: "3.2 MB" },
+    { name: "products", engine: "MySQL", rows: 980, size: "1.1 MB" },
+    { name: "events", engine: "Elasticsearch", rows: 52000, size: "48 MB" },
+    { name: "regions", engine: "PostgreSQL", rows: 12, size: "8 KB" },
+    { name: "users", engine: "DuckDB", rows: 8031, size: "6.4 MB" },
+    { name: "clicks", engine: "S3", rows: 140000, size: "120 MB" },
+    { name: "sales", engine: "MySQL", rows: 2575, size: "512 KB" },
+    { name: "inventory", engine: "Doris", rows: 640, size: "256 KB" },
+    { name: "reviews", engine: "Elasticsearch", rows: 1900, size: "2.4 MB" },
+  ];
+
+  const slides: Child[][] = [
+    [
+      <View key="s1" style={{ flexGrow: 1, alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 8 }}>
+        <Icon name="database" size={36} color={theme().primary} />
+        <Text value="数据源" style={{ fontSize: 15, fontWeight: "semibold" }} />
+      </View>,
+    ],
+    [
+      <View key="s2" style={{ flexGrow: 1, alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 8 }}>
+        <Icon name="columns" size={36} color={theme().primary} />
+        <Text value="查询与结果" style={{ fontSize: 15, fontWeight: "semibold" }} />
+      </View>,
+    ],
+    [
+      <View key="s3" style={{ flexGrow: 1, alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 8 }}>
+        <Icon name="sparkles" size={36} color={theme().primary} />
+        <Text value="组件系统" style={{ fontSize: 15, fontWeight: "semibold" }} />
+      </View>,
+    ],
+  ];
+
+  return () => {
+    const t = theme();
+    return (
+      <View style={{ flexGrow: 1, flexDirection: "column", backgroundColor: t.background, color: t.foreground }}>
+        <View
+          style={{
+            height: 54,
+            padding: { left: 20, right: 20 },
+            borderBottom: 1,
+            borderColor: t.border,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 12,
+            flexShrink: 0,
+            backgroundColor: t.card,
+          }}
+        >
+          <Icon name="sparkles" size={18} color={t.primary} />
+          <Text value="zui · shadcn/ui" style={{ fontSize: 16, fontWeight: "semibold" }} />
+          <Badge variant="secondary">
+            <Text value={currentThemeMode() === "dark" ? "Dark" : "Light"} />
+          </Badge>
+          <View style={{ flexGrow: 1 }} />
+          <Tooltip id="theme-tip" content="切换 light / dark 主题" side="bottom" align="end">
+            <Button
+              variant="outline"
+              size="sm"
+              icon={currentThemeMode() === "dark" ? "sun" : "moon"}
+              onClick={() => setThemeMode(currentThemeMode() === "dark" ? "light" : "dark")}
+            >
+              <Text value="切换主题" />
+            </Button>
+          </Tooltip>
+        </View>
+
+        <Scroll direction="vertical" style={{ flexGrow: 1 }}>
+          <View style={{ padding: 24, flexDirection: "column", gap: 20 }}>
+            <View style={{ flexDirection: "column", gap: 6 }}>
+              <H1>
+                <Text value="shadcn/ui, rendered by zui" />
+              </H1>
+              <P>
+                <Text value="一套 TSX 组件库：shadcn 的语义配色与组件结构，底层是 zui 的 Skia 渲染、锚点浮层、交互状态与阴影。" />
+              </P>
+            </View>
+
+            <Section title="Button" description="六种 variant、四种尺寸、图标与禁用/加载态。">
+              <Row>
+                <Button><Text value="默认" /></Button>
+                <Button variant="secondary"><Text value="Secondary" /></Button>
+                <Button variant="destructive"><Text value="Destructive" /></Button>
+                <Button variant="outline"><Text value="Outline" /></Button>
+                <Button variant="ghost"><Text value="Ghost" /></Button>
+                <Button variant="link"><Text value="Link" /></Button>
+              </Row>
+              <Row>
+                <Button size="sm"><Text value="Small" /></Button>
+                <Button size="lg"><Text value="Large" /></Button>
+                <Button size="icon" icon="plus" />
+                <Button disabled><Text value="Disabled" /></Button>
+                <Button loading><Text value="Loading" /></Button>
+              </Row>
+              <Row>
+                <Badge><Text value="Default" /></Badge>
+                <Badge variant="secondary"><Text value="Secondary" /></Badge>
+                <Badge variant="destructive"><Text value="Destructive" /></Badge>
+                <Badge variant="outline"><Text value="Outline" /></Badge>
+              </Row>
+            </Section>
+
+            <Section title="表单" description="Input / Textarea / Checkbox / Switch / Radio / Select / Combobox / Slider / OTP。">
+              <View style={{ flexDirection: "column", gap: 14 }}>
+                <View style={{ width: 420 }}>
+                  <Input id="g-name" value={name()} onInput={(v) => name.set(v)} placeholder="名称" />
+                </View>
+                <View style={{ width: 420 }}>
+                  <Input id="g-pass" type="password" value="" placeholder="密码（点击眼睛显示）" />
+                </View>
+                <View style={{ width: 420 }}>
+                  <Textarea id="g-note" rows={2} value="" placeholder="备注…" />
+                </View>
+                <Row>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Checkbox id="g-check" checked={check1()} onCheckedChange={check1.set} />
+                    <Text value="保存密码" style={{ fontSize: 13.5 }} />
+                  </View>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Switch id="g-switch" checked={switch1()} onCheckedChange={switch1.set} />
+                    <Text value="启用 SSL" style={{ fontSize: 13.5 }} />
+                  </View>
+                </Row>
+                <RadioGroup
+                  id="g-radio"
+                  value={radio()}
+                  onValueChange={radio.set}
+                  options={[
+                    { value: "a", label: "浅色" },
+                    { value: "b", label: "深色" },
+                    { value: "c", label: "跟随系统" },
+                  ]}
+                />
+                <Row>
+                  <View style={{ width: 180 }}>
+                    <Select
+                      id="g-select"
+                      value={selectValue()}
+                      onValueChange={selectValue.set}
+                      width={180}
+                      options={[
+                        { value: "mysql", label: "MySQL" },
+                        { value: "postgres", label: "PostgreSQL" },
+                        { value: "doris", label: "Doris" },
+                        { value: "es", label: "Elasticsearch" },
+                      ]}
+                    />
+                  </View>
+                  <View style={{ width: 200 }}>
+                    <Combobox
+                      id="g-combo"
+                      value={comboValue()}
+                      onValueChange={comboValue.set}
+                      width={200}
+                      placeholder="搜索数据库…"
+                      options={[
+                        { value: "mysql", label: "MySQL" },
+                        { value: "postgres", label: "PostgreSQL" },
+                        { value: "sqlite", label: "SQLite" },
+                        { value: "duckdb", label: "DuckDB" },
+                      ]}
+                    />
+                  </View>
+                </Row>
+                <Slider id="g-slider" value={sliderValue()} onValueChange={sliderValue.set} width={260} />
+                <InputOTP id="g-otp" length={6} value={otp()} onValueChange={otp.set} />
+                <ToggleGroup
+                  id="g-toggle"
+                  type="single"
+                  value={toggleValue()}
+                  onValueChange={(v) => toggleValue.set(String(v))}
+                  options={[
+                    { value: "bold", label: "Bold" },
+                    { value: "italic", label: "Italic" },
+                    { value: "underline", label: "Underline" },
+                  ]}
+                />
+                <View style={{ width: 360 }}>
+                  <Form
+                    onSubmit={() => {
+                      toast("表单已提交", name() + " · " + email());
+                    }}
+                  >
+                    <FormField label="名称" description="用于连接列表展示">
+                      <Input id="g-form-name" value={name()} onInput={(v) => name.set(v)} placeholder="例如 sales" />
+                    </FormField>
+                    <FormField label="邮箱">
+                      <Input id="g-form-email" value={email()} onInput={(v) => email.set(v)} placeholder="you@example.com" />
+                    </FormField>
+                    <Row>
+                      <Button onClick={() => toast("已保存", "表单内容已记录")}><Text value="保存" /></Button>
+                      <Button variant="outline"><Text value="重置" /></Button>
+                    </Row>
+                  </Form>
+                </View>
+              </View>
+            </Section>
+
+            <Section title="导航" description="Tabs / Accordion / Collapsible / Breadcrumb / Pagination / NavigationMenu。">
+              <Breadcrumb
+                items={[
+                  { label: "首页" },
+                  { label: "数据库" },
+                  { label: "products" },
+                ]}
+              />
+              <NavigationMenu
+                items={[
+                  { label: "概览", onClick: () => {} },
+                  { label: "表", onClick: () => {} },
+                  { label: "视图", onClick: () => {} },
+                ]}
+              />
+              <Tabs
+                id="g-tabs"
+                value={tabValue()}
+                onValueChange={tabValue.set}
+                items={[
+                  {
+                    value: "overview",
+                    label: "概览",
+                    content: [
+                      <Text key="t1" value="Tabs 的 active underline、hover 与内容切换。" style={{ fontSize: 13.5, color: theme().mutedForeground }} />,
+                    ],
+                  },
+                  {
+                    value: "columns",
+                    label: "列",
+                    content: [
+                      <Text key="t2" value="第二个面板：列信息。" style={{ fontSize: 13.5, color: theme().mutedForeground }} />,
+                    ],
+                  },
+                  {
+                    value: "sql",
+                    label: "SQL",
+                    content: [
+                      <InlineCode key="t3"><Text value="SELECT * FROM products LIMIT 100" /></InlineCode>,
+                    ],
+                  },
+                ]}
+              />
+              <Accordion
+                id="g-acc"
+                type="single"
+                value={accordionValue()}
+                onValueChange={(v) => accordionValue.set(String(v))}
+                items={[
+                  { value: "shipping", title: "运输方式", content: [<Text key="a1" value="标准、加急与自提。" />] },
+                  { value: "returns", title: "退换货", content: [<Text key="a2" value="30 天内可退换。" />] },
+                ]}
+              />
+              <Collapsible trigger="更多设置" id="g-collapse">
+                <Text value="折叠面板的内容区域。" style={{ fontSize: 13, color: theme().mutedForeground }} />
+              </Collapsible>
+              <Pagination page={page()} pageCount={8} onPageChange={page.set} />
+            </Section>
+
+            <Section title="展示" description="Avatar / Alert / Progress / Skeleton / Typography / AspectRatio。">
+              <Row>
+                <Avatar fallback="MT" size={40} />
+                <Avatar fallback="DB" size={32} />
+                <Badge variant="outline"><Text value="v1.0" /></Badge>
+              </Row>
+              <Alert icon="info">
+                <AlertTitle><Text value="提示" /></AlertTitle>
+                <AlertDescription><Text value="这是一个默认 alert，用图标与标题组织信息。" /></AlertDescription>
+              </Alert>
+              <Alert variant="destructive" icon="alert-triangle">
+                <AlertTitle><Text value="连接失败" /></AlertTitle>
+                <AlertDescription><Text value="请检查主机、端口与凭据。" /></AlertDescription>
+              </Alert>
+              <Progress value={62} width={320} />
+              <Row>
+                <Skeleton width={140} height={16} />
+                <Skeleton width={90} height={16} />
+                <Skeleton width={180} height={40} />
+              </Row>
+              <Blockquote>
+                <Text value="设计系统不是一组组件，而是一套约束。" />
+              </Blockquote>
+              <H2><Text value="Heading 2" /></H2>
+              <H3><Text value="Heading 3" /></H3>
+              <Muted><Text value="Muted text — 辅助说明。" /></Muted>
+              <AspectRatio width={280} ratio={16 / 9}>
+                <Text value="16 : 9" style={{ color: theme().mutedForeground, fontSize: 13 }} />
+              </AspectRatio>
+            </Section>
+
+            <Section title="数据" description="DataTable / Calendar / DatePicker / Chart / Carousel / Resizable。">
+              <DataTable
+                id="g-table"
+                pageSize={5}
+                editable
+                columns={[
+                  { key: "name", title: "表名", sortable: true },
+                  { key: "engine", title: "引擎", sortable: true },
+                  { key: "rows", title: "行数", sortable: true, width: 100 },
+                  { key: "size", title: "大小", width: 100 },
+                ]}
+                rows={tableRows}
+                onCellChange={(ri, key, value) => toast("单元格已修改", key + " = " + value)}
+                style={{ width: 720 }}
+              />
+              <Row style={{ alignItems: "flex-start" }}>
+                <Calendar id="g-cal" value={date()} onValueChange={date.set} width={280} />
+                <View style={{ width: 280 }}>
+                  <DatePicker id="g-date" value={date()} onValueChange={date.set} width={280} />
+                </View>
+              </Row>
+              <Chart
+                chart="bar"
+                labels={["一月", "二月", "三月", "四月", "五月"]}
+                series={[{ name: "查询", values: [12, 19, 8, 24, 17], color: "#2563EB" }]}
+                height={180}
+              />
+              <Carousel id="g-carousel" slides={slides} width={420} height={160} />
+              <Resizable direction="row" width={520} height={120}>
+                <View style={{ flexGrow: 1, backgroundColor: theme().muted, alignItems: "center", justifyContent: "center" }}>
+                  <Text value="Left pane" style={{ fontSize: 13 }} />
+                </View>
+                <View style={{ flexGrow: 1, backgroundColor: theme().card, alignItems: "center", justifyContent: "center" }}>
+                  <Text value="Right pane" style={{ fontSize: 13 }} />
+                </View>
+              </Resizable>
+            </Section>
+
+            <Section title="浮层与菜单" description="Dialog / AlertDialog / Sheet / Drawer / Popover / Tooltip / HoverCard / Dropdown / Context / Menubar / Command。">
+              <Row>
+                <Button variant="outline" onClick={() => dialogOpen.set(true)}><Text value="打开 Dialog" /></Button>
+                <Button variant="outline" onClick={() => alertOpen.set(true)}><Text value="确认对话框" /></Button>
+                <Button variant="outline" onClick={() => sheetOpen.set(true)}><Text value="Sheet" /></Button>
+                <Button variant="outline" onClick={() => drawerOpen.set(true)}><Text value="Drawer" /></Button>
+                <Button variant="outline" onClick={() => toast("已复制", "内容在剪贴板中")}><Text value="Toast" /></Button>
+              </Row>
+              <Row>
+                <DropdownMenu
+                  id="g-dropdown"
+                  label="操作"
+                  items={[
+                    { label: "刷新", icon: "refresh", onClick: () => toast("已刷新") },
+                    { label: "复制", icon: "copy", shortcut: "Ctrl+C", onClick: () => toast("已复制") },
+                    { separator: true },
+                    { label: "删除", icon: "trash", iconColor: theme().destructive, onClick: () => toast("已删除", undefined, "destructive") },
+                    { label: "不可用", disabled: true },
+                  ]}
+                />
+                <Menubar
+                  id="g-menubar"
+                  menus={[
+                    {
+                      label: "文件",
+                      items: [
+                        { label: "新建", icon: "plus", onClick: () => toast("新建") },
+                        { label: "打开", icon: "folder", onClick: () => toast("打开") },
+                      ],
+                    },
+                    {
+                      label: "编辑",
+                      items: [
+                        { label: "复制", icon: "copy" },
+                        { label: "粘贴", icon: "file" },
+                      ],
+                    },
+                  ]}
+                />
+                <Popover
+                  id="g-popover"
+                  trigger={<Button variant="outline"><Text value="Popover" /></Button>}
+                  width={240}
+                >
+                  <Text value="任意内容都可以放进锚定浮层：" style={{ fontSize: 13 }} />
+                  <Input id="g-pop-input" value="" placeholder="在小面板里输入…" />
+                </Popover>
+                <HoverCard
+                  id="g-hovercard"
+                  content={[
+                    <Text key="hc1" value="@mytable" style={{ fontSize: 13.5, fontWeight: "semibold" }} />,
+                    <Text key="hc2" value="一个 DuckDB 数据工作台。" style={{ fontSize: 12.5, color: theme().mutedForeground }} />,
+                  ]}
+                >
+                  <Badge variant="secondary"><Text value="hover 我" /></Badge>
+                </HoverCard>
+              </Row>
+              <ContextMenu
+                id="g-context"
+                items={[
+                  { label: "查看", icon: "eye" },
+                  { label: "复制", icon: "copy" },
+                  { separator: true },
+                  { label: "删除", icon: "trash", iconColor: theme().destructive },
+                ]}
+              >
+                <View
+                  style={{
+                    height: 80,
+                    borderRadius: 8,
+                    border: 1,
+                    borderColor: theme().border,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: theme().muted,
+                  }}
+                >
+                  <Text value="右键这里打开 ContextMenu" style={{ fontSize: 13, color: theme().mutedForeground }} />
+                </View>
+              </ContextMenu>
+              <Command
+                id="g-command"
+                placeholder="输入命令…"
+                items={[
+                  { value: "new", label: "新建连接", group: "连接", icon: "plus", onSelect: () => toast("新建连接") },
+                  { value: "refresh", label: "刷新目录", group: "连接", icon: "refresh", onSelect: () => toast("已刷新") },
+                  { value: "light", label: "浅色主题", group: "外观", icon: "sun", onSelect: () => setThemeMode("light") },
+                  { value: "dark", label: "深色主题", group: "外观", icon: "moon", onSelect: () => setThemeMode("dark") },
+                ]}
+              />
+            </Section>
+
+            <View style={{ height: 20 }} />
+          </View>
+        </Scroll>
+
+        <Dialog open={dialogOpen()} onOpenChange={dialogOpen.set} width={460}>
+          <DialogHeader>
+            <DialogTitle><Text value="连接设置" /></DialogTitle>
+            <DialogDescription><Text value="Dialog 使用全窗口层与遮罩，点击外部关闭。" /></DialogDescription>
+          </DialogHeader>
+          <View style={{ flexDirection: "column", gap: 10 }}>
+            <Input id="dlg-name" value="" placeholder="连接名称" />
+            <Textarea id="dlg-note" rows={2} value="" placeholder="备注" />
+          </View>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => dialogOpen.set(false)}><Text value="取消" /></Button>
+            <Button onClick={() => {
+              dialogOpen.set(false);
+              toast("已保存", "连接设置");
+            }}><Text value="保存" /></Button>
+          </DialogFooter>
+        </Dialog>
+
+        <AlertDialog
+          open={alertOpen()}
+          onOpenChange={alertOpen.set}
+          title="删除连接？"
+          description="该操作会断开连接并移除保存的记录。"
+          destructive
+          confirmLabel="删除"
+          onConfirm={() => toast("已删除", undefined, "destructive")}
+        />
+
+        <Sheet open={sheetOpen()} onOpenChange={sheetOpen.set} side="right" size={340}>
+          <View style={{ flexDirection: "column", gap: 10 }}>
+            <H3><Text value="侧边面板" /></H3>
+            <Text value="Sheet 从边缘滑出（无动画），可放置任意内容。" style={{ fontSize: 13, color: theme().mutedForeground }} />
+            <Button onClick={() => sheetOpen.set(false)}><Text value="关闭" /></Button>
+          </View>
+        </Sheet>
+
+        <Drawer open={drawerOpen()} onOpenChange={drawerOpen.set} height={240}>
+          <View style={{ flexDirection: "column", gap: 10 }}>
+            <H3><Text value="底部抽屉" /></H3>
+            <Text value="移动端常见的 bottom sheet。" style={{ fontSize: 13, color: theme().mutedForeground }} />
+          </View>
+        </Drawer>
+
+        <Toaster />
+        <OverlayHost />
+      </View>
+    );
+  };
+}
+
+export default App;
+mount(App);

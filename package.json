@@ -1,0 +1,31 @@
+{
+  "name": "mytable",
+  "version": "1.0.0",
+  "description": "A Zig multi-module project: a Skia UI framework (zui), a TSX component runtime (zsx), and the apps that compose them.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "example": "examples"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "vendor:fetch": "node scripts/vendor.mjs fetch",
+    "vendor:check": "node scripts/vendor.mjs check",
+    "vendor:pack": "node scripts/vendor.mjs pack"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lionwang/zui.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/lionwang/zui/issues"
+  },
+  "homepage": "https://github.com/lionwang/zui#readme",
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

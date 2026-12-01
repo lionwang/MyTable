@@ -1,0 +1,38 @@
+# Build output and caches
+zig-out/
+.zig-cache/
+zig-cache/
+.zig-out-check/
+*.log
+*.obj
+*.user
+.vs/
+
+# Local MSVC compile helpers (machine-specific)
+.compile_cl.bat
+.compile_cl_c.bat
+
+# Screenshots written by the headless checks / IME debugging runs
+/*.png
+zui-history.bundle
+
+# Local agent plans and tooling state
+.zcode/
+
+# zsh: the TypeScript toolchain (installed once with `npm i`, then offline)
+node_modules/
+package-lock.json
+
+# Vendored prebuilt binaries. Their versions and SHA-256 checksums are pinned
+# in vendor/vendor.lock.json; fetch them with `node scripts/vendor.mjs fetch`.
+vendor/skia-binaries/*.lib
+vendor/skia-binaries/*.dat
+vendor/skia-binaries/bindings.rs
+vendor/duckdb/duckdb.lib
+vendor/duckdb/bin/
+
+# Generated TSX bundles accidentally left beside the sources (the build now
+# writes them into .zig-cache)
+src/apps/mytable/app.js
+src/apps/mytable/app.zig
+*.esbuild.tmp.js

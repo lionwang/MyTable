@@ -1,0 +1,48 @@
+{
+  "skia": {
+    "version": "0.81.0",
+    "key": "24dee32a277b6c7b5357-x86_64-pc-windows-msvc-d3d-gl-textlayout",
+    "root": "vendor/skia-binaries",
+    "archiveRoot": "skia-binaries",
+    "url": "https://github.com/rust-skia/skia-binaries/releases/download/0.81.0/skia-binaries-24dee32a277b6c7b5357-x86_64-pc-windows-msvc-d3d-gl-textlayout.tar.gz",
+    "sha256": "39acb3a4cd1b3e803efb3abd59f70df54d4a120e71ecfbd1e8c7e39fc44aae3d",
+    "files": {
+      "icudtl.dat": "9ae98c06cbb0ea43c5cd6b5725310c008c65e46072421a1118cb88e1de9a8b92",
+      "skia.lib": "600b218ffa922a82cb5ed058b0c1fc8cc0093d1d23343c50f23225cc4dd17109",
+      "skparagraph.lib": "03573f83ecafc80ad4dadce527c555e7ccbc6c54c96daada753bd2912761bb6e",
+      "skshaper.lib": "d154b8946739aa74b1bc028c693828c4d5961c28bdd509e4d00b215fda51965a",
+      "skunicode_core.lib": "8e504585588bf81aab2779f385d2e5ef6392d8a205ed4c30a1fc71b63ea481a3",
+      "skunicode_icu.lib": "05c4928009251317cc6c6676968e549f3800c69b8fd1a7b0bc453bf001a52f57"
+    }
+  },
+  "duckdb": {
+    "version": "2.0.1",
+    "root": "vendor/duckdb",
+    "archiveRoot": "duckdb",
+    "release": "vendor-duckdb-2.0.1",
+    "asset": "duckdb-2.0.1-win64-mytable.tar.gz",
+    "url": "{origin}/releases/download/vendor-duckdb-2.0.1/duckdb-2.0.1-win64-mytable.tar.gz",
+    "sha256": "f56c228365ef8a6bf3d5f218e319360b64959679db5a4518d1c389b045fff453",
+    "builtFrom": "docs/duckdb-2.0.md",
+    "toolchain": {
+      "msvc": "14.43.34808",
+      "windowsSdk": "10.0.22000",
+      "cmakeGenerator": "Visual Studio 17 2022",
+      "configuration": "Release, x64, /MD"
+    },
+    "extensions": {
+      "elasticsearch": "tlinhart/duckdb-elasticsearch main (carried from the 2.0.0 tree)",
+      "mysql_scanner": "duckdb/duckdb-mysql e04d8ee",
+      "postgres_scanner": "duckdb/duckdb-postgres 8b9d0bb",
+      "httpfs": "duckdb/duckdb-httpfs f71cfdb",
+      "excel": "duckdb/duckdb-excel 81bb84b",
+      "json": "duckdb v2.0.1 in-tree"
+    },
+    "files": {
+      "bin/duckdb.dll": "8b1e66303793d5b198b79a7e7c9db90914fc18eb53514c9aa09dfb8fbfcbb56a",
+      "bin/libcurl.dll": "d8ca947d6ab612408dcb5be8f5c78e5d423805c07d561b55009d99349b5d659d",
+      "bin/libmariadb.dll": "9b07b238c75f2b61a839dd9e601b8b9847f458ddf7aad2b1561524a662215a44",
+      "duckdb.lib": "a8176fddc2132b2536935e09d436788072e6a898156d0968cb149f6dbef333a8"
+    }
+  }
+}
