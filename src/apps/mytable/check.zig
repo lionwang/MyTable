@@ -1716,6 +1716,17 @@ pub fn main() !void {
         try clickLastText(&application, "本地数据库");
         sleepMs(200);
         try application.frame();
+        // The dropdown item and the sidebar group label share the text; the
+        // overlay layout on Linux can put either first. Try each match until
+        // the trigger label disappears.
+        if (builtin.os.tag == .linux) {
+            var attempt: usize = 0;
+            while (textCount(&application, "选择连接") > 0 and attempt < 4) : (attempt += 1) {
+                clickTextNth(&application, "本地数据库", attempt, true) catch {};
+                sleepMs(120);
+                try application.frame();
+            }
+        }
         try expectGoneWaited(&application, "选择连接", 3000);
         try application.frame();
         try application.frame();
