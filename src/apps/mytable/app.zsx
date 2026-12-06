@@ -4718,16 +4718,34 @@ function App() {
       "已保存 " + editCount + " 更新 / " + draftCount + " 新增 / " + deleteCount + " 删除";
     zsx.call("exec", { sqls: sqls }).then(
       () => {
+        // Optimistically fold the staged edits into the grid's current page:
+        // the write has committed, and on a slow platform the reload below
+        // may queue behind another query. The reload still runs and replaces
+        // this snapshot with the server's.
+        const cur = tabs().find((x) => x.id === t!.id);
+        if (cur && cur.result) {
+          const rows = cur.result.rows.map((r) => r.slice());
+          for (const key in edits.edits) {
+            const edit = edits.edits[key];
+            if (edit.row >= 0 && edit.row < rows.length) rows[edit.row][edit.col] = edit.value;
+          }
+          const deleted = Object.keys(edits.deletes).map(Number).sort((a, b) => b - a);
+          for (const row of deleted) if (row >= 0 && row < rows.length) rows.splice(row, 1);
+          for (const draft of edits.drafts) rows.push(draft.cells.slice());
+          tabs.set(
+            tabs().map((x) =>
+              x.id === t!.id
+                ? { ...x, result: { ...cur.result!, rows: rows }, scrollRow: -1, dataRow: -1, dataCol: -1 }
+                : x,
+            ),
+          );
+        }
         setEditsForTab(t!.id, emptyEdits());
-        tabs.set(
-          tabs().map((x) =>
-            x.id === t!.id
-              ? { ...x, scrollRow: -1, dataRow: -1, dataCol: -1 }
-              : x,
-          ),
-        );
-        // The status is set only when the refreshed page arrives, so it
-        // means the exec and the reload have both completed.
+        // Confirm the write immediately; the forced page reload below
+        // refreshes the grid (and may replace this with 执行中 while it
+        // runs). This also avoids a stuck 正在保存 status when the previous
+        // page query is still finishing on a slower platform.
+        setStatus("就绪", doneMessage);
         loadObjectPage(t!.id, true, doneMessage);
       },
       (message) => {

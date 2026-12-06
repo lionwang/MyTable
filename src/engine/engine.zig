@@ -9,6 +9,8 @@
 //! component code that asked for it gets its answer as a `zsx.call` reply.
 
 const std = @import("std");
+const builtin = @import("builtin");
+const zui = @import("zui");
 const c = @import("duckdb_c.zig");
 const sync = @import("sync.zig");
 
@@ -234,6 +236,8 @@ pub const Engine = struct {
         }
         defer c.duckdb_disconnect(&con);
 
+        if (builtin.os.tag == .linux) loadBundledExtensions(con.?);
+
         // Seed the demo dataset the studio browses. A failure here surfaces
         // through the queries the component asks for (they will fail), so no
         // startup completion is posted.
@@ -317,6 +321,44 @@ fn runStatement(con: c.Connection, sql: []const u8) bool {
     const err = c.duckdb_result_error(&res);
     lastMessage = if (err) |e| std.fmt.bufPrint(&last_message_buf, "{s}", .{std.mem.span(e)}) catch "query failed" else "query failed";
     return false;
+}
+
+/// Linux ships DuckDB's extensions next to the executable (the official
+/// libduckdb.so plus pinned loadable extensions). Point DuckDB at that
+/// directory and load the scanners the workbench needs. Windows keeps the
+/// statically linked DLL build and skips this.
+fn dirExists(path: []const u8) bool {
+    var buf: [4096]u8 = undefined;
+    if (path.len >= buf.len) return false;
+    @memcpy(buf[0..path.len], path);
+    buf[path.len] = 0;
+    const fd = std.c.open(@ptrCast(&buf), .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true });
+    if (fd < 0) return false;
+    _ = std.c.close(fd);
+    return true;
+}
+
+fn loadBundledExtensions(con: c.Connection) void {
+    const alloc = std.heap.page_allocator;
+    const exe_dir = zui.win32.exeDir(alloc) orelse return;
+    defer alloc.free(exe_dir);
+    const local_ext = std.fs.path.join(alloc, &.{ exe_dir, "extensions" }) catch return;
+    const installed_ext = std.fs.path.join(alloc, &.{ exe_dir, "..", "lib", "mytable", "extensions" }) catch local_ext;
+    const use_installed = !dirExists(local_ext);
+    const ext_dir = if (use_installed) installed_ext else local_ext;
+    defer alloc.free(local_ext);
+    defer if (use_installed) alloc.free(installed_ext);
+    const set_sql = std.fmt.allocPrint(alloc, "SET extension_directory='{s}'", .{ext_dir}) catch return;
+    defer alloc.free(set_sql);
+    _ = runStatement(con, set_sql);
+    const names = [_][]const u8{
+        "httpfs", "mysql_scanner", "postgres_scanner", "excel",
+    };
+    for (names) |name| {
+        const load_sql = std.fmt.allocPrint(alloc, "LOAD {s}", .{name}) catch continue;
+        defer alloc.free(load_sql);
+        _ = runStatement(con, load_sql);
+    }
 }
 
 /// Build the demo tables the studio opens with. Each statement runs
@@ -467,7 +509,7 @@ fn firstKeyword(stmt: []const u8) []const u8 {
 fn isRemoteWrite(stmt: []const u8) bool {
     const kw = firstKeyword(stmt);
     const writes = [_][]const u8{
-        "insert", "update", "delete", "replace", "create", "alter", "drop",
+        "insert",   "update", "delete", "replace", "create", "alter", "drop",
         "truncate", "rename", "grant",  "revoke",
     };
     for (writes) |w| {

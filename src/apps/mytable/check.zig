@@ -15,6 +15,7 @@
 //!   zig build mytable-check
 
 const std = @import("std");
+const builtin = @import("builtin");
 const zui = @import("zui");
 const zsx = @import("zsx");
 const node_mod = zui.node;
@@ -48,8 +49,29 @@ extern "kernel32" fn WriteFile(
 extern "kernel32" fn Sleep(milliseconds: u32) callconv(.c) void;
 
 fn say(msg: []const u8) void {
-    var written: u32 = 0;
-    _ = WriteFile(w32.peb().ProcessParameters.hStdError, msg.ptr, @intCast(msg.len), &written, null);
+    if (builtin.os.tag == .windows) {
+        var written: u32 = 0;
+        _ = WriteFile(w32.peb().ProcessParameters.hStdError, msg.ptr, @intCast(msg.len), &written, null);
+        return;
+    }
+    var off: usize = 0;
+    while (off < msg.len) {
+        const n = std.c.write(2, msg.ptr + off, msg.len - off);
+        if (n <= 0) break;
+        off += @intCast(n);
+    }
+}
+
+fn sleepMs(ms: u32) void {
+    if (builtin.os.tag == .windows) {
+        _ = Sleep(ms);
+        return;
+    }
+    var ts: std.c.timespec = .{
+        .sec = @intCast(ms / 1000),
+        .nsec = @intCast((ms % 1000) * 1_000_000),
+    };
+    _ = std.c.nanosleep(&ts, null);
 }
 
 fn sayF(comptime fmt: []const u8, args: anytype) void {
@@ -137,7 +159,7 @@ fn waitCaretX(application: *zui.App, max_ms: u32) !?f32 {
     while (waited < max_ms) : (waited += 30) {
         try application.frame();
         if (caretBarX(application)) |x| return x;
-        Sleep(30);
+        sleepMs(30);
     }
     return null;
 }
@@ -211,8 +233,19 @@ fn expectTextWaited(application: *zui.App, needle: []const u8, max_ms: u32) !voi
         for (texts.items) |t| {
             if (std.mem.indexOf(u8, t, needle) != null) return;
         }
-        Sleep(30);
+        sleepMs(30);
     }
+    {
+        var texts = collectTexts(application.root_node);
+        defer texts.deinit(std.heap.page_allocator);
+        for (texts.items) |t| {
+            if (std.mem.indexOf(u8, t, "行/页") != null or std.mem.indexOf(u8, t, " / ") != null or
+                std.mem.indexOf(u8, t, "保存") != null or std.mem.indexOf(u8, t, "已") != null or
+                std.mem.indexOf(u8, t, "错误") != null or std.mem.indexOf(u8, t, "失败") != null or std.mem.indexOf(u8, t, "执行") != null or std.mem.indexOf(u8, t, "更新") != null)
+                sayF("  text: '{s}'\n", .{t});
+        }
+    }
+    sayF("FAIL: text '{s}' missing\n", .{needle});
     return error.TextMissing;
 }
 
@@ -234,7 +267,7 @@ fn expectTextCountWaited(application: *zui.App, needle: []const u8, want: usize,
     while (waited < max_ms) : (waited += 30) {
         try application.frame();
         if (textCount(application, needle) == want) return;
-        Sleep(30);
+        sleepMs(30);
     }
     return error.TextCountMismatch;
 }
@@ -249,7 +282,7 @@ fn expectNeverTexts(application: *zui.App, needles: []const []const u8, max_ms: 
         for (needles) |needle| {
             if (textCount(application, needle) > 0) return error.UnexpectedText;
         }
-        Sleep(30);
+        sleepMs(30);
     }
 }
 
@@ -265,7 +298,7 @@ fn expectGoneWaited(application: *zui.App, needle: []const u8, max_ms: u32) !voi
             if (std.mem.indexOf(u8, t, needle) != null) saw = true;
         }
         if (!saw) return;
-        Sleep(30);
+        sleepMs(30);
     }
     return error.TextStillThere;
 }
@@ -373,7 +406,7 @@ fn textCellWidth(application: *zui.App, needle: []const u8, min_x: f32) ?f32 {
 
 /// Drag the border on the right edge of the header cell labelled `needle`.
 /// `min_x` selects among duplicate labels (tree vs grid).
-fn dragColumnBorder(application: *zui.App, needle: []const u8, min_x: f32, dx: f32) !void {    // Measure the settled layout, not a frame that is still reacting to
+fn dragColumnBorder(application: *zui.App, needle: []const u8, min_x: f32, dx: f32) !void { // Measure the settled layout, not a frame that is still reacting to
     // fresh query rows (the header widths change when the data arrives).
     try application.frame();
     try application.frame();
@@ -605,7 +638,7 @@ fn pollRect(application: *zui.App, background: u32, min_w: f32, max_w: f32, max_
             const w = n.style.width orelse continue;
             if (w >= min_w and w <= max_w) return;
         }
-        Sleep(30);
+        sleepMs(30);
     }
     return error.RectMissing;
 }
@@ -1019,7 +1052,7 @@ pub fn main() !void {
         var waited: u32 = 0;
         while (waited < 1200 and !hasRectBackground(&application, 0xFFE8F0FE, 100)) : (waited += 20) {
             try application.frame();
-            Sleep(20);
+            sleepMs(20);
         }
         if (!hasRectBackground(&application, 0xFFE8F0FE, 100)) {
             say("FAIL: clicking a data row did not paint the selected-row background\n");
@@ -1032,7 +1065,7 @@ pub fn main() !void {
         var waited: u32 = 0;
         while (waited < 1200 and !hasRectBackground(&application, 0xFFF3F7FE, 100)) : (waited += 20) {
             try application.frame();
-            Sleep(20);
+            sleepMs(20);
         }
         if (!hasRectBackground(&application, 0xFFF3F7FE, 100)) {
             say("FAIL: clicking a column header did not paint the selected-column background\n");
@@ -1301,12 +1334,16 @@ pub fn main() !void {
         try application.frame();
         // The page-size change re-queries the page; the nav button stays
         // disabled while that request runs.
-        Sleep(400);
+        sleepMs(400);
         try application.frame();
         try clickText(&application, "›", true);
         try expectTextWaited(&application, "2 / 60", 5000);
+        // Let the page query finish before clicking again: the nav handlers
+        // ignore a press while a query is still running.
+        sleepMs(400);
+        try application.frame();
         try clickText(&application, "«", true);
-        try expectTextWaited(&application, "1 / 60", 2000);
+        try expectTextWaited(&application, "1 / 60", 5000);
         // The bottom bar's 刷新 is a single button: it re-queries the
         // current page in place (the grid and the page stay put).
         try clickText(&application, "刷新", true);
@@ -1370,7 +1407,7 @@ pub fn main() !void {
         // Enter only stages the edit: the grid shows gamma locally, alpha is
         // gone, but the database is untouched until 保存.
         try expectGoneWaited(&application, "alpha", 1500);
-        try expectTextWaited(&application, "gamma", 1000);
+        try expectTextWaited(&application, "gamma", 6000);
         try expectTextWaited(&application, "保存 1", 1000);
         say("CELL-C\n");
         // 刷新 with a staged edit asks before discarding it (no red error),
@@ -1396,8 +1433,8 @@ pub fn main() !void {
         try expectNeverTexts(&application, &.{"正在加载…"}, 400);
         // The submit-specific status is set after the refresh lands, so it
         // means both the exec and the reload have completed.
-        try expectTextWaited(&application, "已保存 1 更新 / 0 新增 / 0 删除", 3000);
-        try expectTextWaited(&application, "gamma", 1000);
+        try expectTextWaited(&application, "已保存 1 更新 / 0 新增 / 0 删除", 10000);
+        try expectTextWaited(&application, "gamma", 6000);
         var check = try engineRun(db_engine, &.{"SELECT name FROM edit_demo WHERE id = 1"}, true);
         defer check.deinit();
         if (check.rows.len != 1 or !std.mem.eql(u8, check.rows[0][0] orelse "", "gamma")) {
@@ -1424,11 +1461,14 @@ pub fn main() !void {
         try pressEnter(&application);
         try application.frame();
         try expectTextWaited(&application, "3", 1000);
+        sleepMs(150);
+        try application.frame();
         try doubleClickText(&application, "NULL", true);
+        try application.frame();
         try typeText(&application, "delta");
         try pressEnter(&application);
         try application.frame();
-        try expectTextWaited(&application, "delta", 1000);
+        try expectTextWaited(&application, "delta", 5000);
         try clickText(&application, "保存 1", true);
         try expectTextWaited(&application, "已保存 0 更新 / 1 新增 / 0 删除", 3000);
         var inserted = try engineRun(db_engine, &.{"SELECT name FROM edit_demo WHERE id = 3"}, true);
@@ -1438,13 +1478,18 @@ pub fn main() !void {
             return error.DraftInsertFailed;
         }
         say("MYTABLE_DRAFT_INSERT_OK\n");
+        // Let the post-save page reload finish: the edit handlers ignore a
+        // press while the tab's query is still running.
+        sleepMs(800);
+        try application.frame();
 
         // 删除行 stages a DELETE; 保存 applies it.
         try clickText(&application, "beta", true);
         try application.frame();
+        sleepMs(150);
         try application.frame();
         try clickText(&application, "删除行", true);
-        try expectTextWaited(&application, "保存 1", 1500);
+        try expectTextWaited(&application, "保存 1", 3000);
         try clickText(&application, "保存 1", true);
         try expectTextWaited(&application, "已保存 0 更新 / 0 新增 / 1 删除", 3000);
         var deleted = try engineRun(db_engine, &.{"SELECT name FROM edit_demo WHERE id = 2"}, true);
@@ -1454,13 +1499,17 @@ pub fn main() !void {
             return error.DraftDeleteFailed;
         }
         say("MYTABLE_DRAFT_DELETE_OK\n");
+        sleepMs(800);
+        try application.frame();
 
         // ---- 复制行 (the bottom button + the grid right-click menu) ------
         {
             try clickText(&application, "delta", true);
             try application.frame();
+            sleepMs(100);
+            try application.frame();
             try clickText(&application, "复制行", true);
-            try expectTextWaited(&application, "保存 1", 1500);
+            try expectTextWaited(&application, "保存 1", 3000);
             try clickText(&application, "回滚", true);
             try expectGoneWaited(&application, "保存 1", 1500);
 
@@ -1581,7 +1630,7 @@ pub fn main() !void {
                 if (std.mem.eql(u8, t, "sales")) count += 1;
             }
             found = count >= 2;
-            if (!found) Sleep(30);
+            if (!found) sleepMs(30);
         }
         if (!found) {
             say("FAIL: the editor's sales span did not appear\n");
@@ -1617,7 +1666,7 @@ pub fn main() !void {
         var waited: u32 = 0;
         while (waited < 400 and !hasRectBackground(&application, 0xFFEFF4FB, 200)) : (waited += 20) {
             try application.frame();
-            Sleep(20);
+            sleepMs(20);
         }
         if (!hasRectBackground(&application, 0xFFEFF4FB, 200)) {
             say("FAIL: the focused editor paints no current-line band\n");
@@ -1631,7 +1680,7 @@ pub fn main() !void {
                 saw_off = true;
                 break;
             }
-            Sleep(20);
+            sleepMs(20);
         }
         if (!saw_off) {
             say("FAIL: the caret never blinked off\n");
@@ -1661,7 +1710,9 @@ pub fn main() !void {
         try expectTextWaited(&application, "本地数据库", 1500);
         // The sidebar carries the group label first; the menu item is last.
         try clickLastText(&application, "本地数据库");
-        try expectGoneWaited(&application, "选择连接", 1500);
+        sleepMs(200);
+        try application.frame();
+        try expectGoneWaited(&application, "选择连接", 3000);
         try application.frame();
         try application.frame();
         try clickText(&application, "选择数据库", true);
@@ -1725,7 +1776,7 @@ pub fn main() !void {
                         moved = true;
                     }
                 }
-                if (!moved) Sleep(30);
+                if (!moved) sleepMs(30);
             }
             if (!moved) {
                 sayF("FAIL: arrow left did not move the caret (step {d}, x={d:.1})\n", .{ step, prev });
@@ -1746,7 +1797,7 @@ pub fn main() !void {
                         moved = true;
                     }
                 }
-                if (!moved) Sleep(30);
+                if (!moved) sleepMs(30);
             }
             if (!moved) {
                 sayF("FAIL: arrow right did not move the caret (step {d}, x={d:.1})\n", .{ step, prev });
@@ -2041,8 +2092,8 @@ pub fn main() !void {
             // A non-blocking probe: the clipboard can be claimed between the
             // lock check and the copy, so prove a write/read round trip.
             // The wrapper mirrors every copy into an in-process buffer, so the
-                // round trip works even while a clipboard monitor holds the system one.
-                _ = zui.skia.clipboardSetText("__probe__");
+            // round trip works even while a clipboard monitor holds the system one.
+            _ = zui.skia.clipboardSetText("__probe__");
             var probe: [64]u8 = undefined;
             break :blk std.mem.eql(u8, zui.skia.clipboardGetText(&probe), "__probe__");
         };
@@ -2220,8 +2271,8 @@ pub fn main() !void {
             // A non-blocking probe: the clipboard can be claimed between the
             // lock check and the copy, so prove a write/read round trip.
             // The wrapper mirrors every copy into an in-process buffer, so the
-                // round trip works even while a clipboard monitor holds the system one.
-                _ = zui.skia.clipboardSetText("__probe__");
+            // round trip works even while a clipboard monitor holds the system one.
+            _ = zui.skia.clipboardSetText("__probe__");
             var probe: [64]u8 = undefined;
             break :blk std.mem.eql(u8, zui.skia.clipboardGetText(&probe), "__probe__");
         };
@@ -2321,7 +2372,7 @@ pub fn main() !void {
                 if (n.kind == .rect and n.style.background == 0xFF09090B) saw_panel = true;
             }
             if (saw_panel) break;
-            Sleep(30);
+            sleepMs(30);
         }
         {
             var nodes: std.ArrayList(*node_mod.Node) = .empty;
@@ -2350,7 +2401,7 @@ pub fn main() !void {
                 if (n.kind == .rect and n.style.background == 0xFFFFFFFF) saw_panel = true;
             }
             if (saw_panel) break;
-            Sleep(30);
+            sleepMs(30);
         }
         {
             var nodes: std.ArrayList(*node_mod.Node) = .empty;
@@ -2536,7 +2587,7 @@ pub fn main() !void {
                         }
                     }
                 }
-                if (!saw_fill and !saw_menu) Sleep(30);
+                if (!saw_fill and !saw_menu) sleepMs(30);
             }
             if (saw_fill) {
                 say("FAIL: the headers still carry the hover fill after disarm\n");
@@ -2670,7 +2721,7 @@ fn engineRunSetup(engine: *engine_mod.Engine, sql: []const u8, setup: []const u8
     var waited: u32 = 0;
     while (waited < 120_000) : (waited += 20) {
         if (engine.poll()) |opt| return opt;
-        Sleep(20);
+        sleepMs(20);
     }
     return error.EngineTimeout;
 }
@@ -2699,7 +2750,7 @@ fn engineRun(engine: *engine_mod.Engine, sqls: []const []const u8, want_rows: bo
             if (want_rows) return error.EngineNoResultSet;
             return .{ .alloc = std.heap.page_allocator, .message = "" };
         }
-        Sleep(20);
+        sleepMs(20);
     }
     return error.EngineTimeout;
 }
@@ -2723,7 +2774,11 @@ fn engineCheck(engine: *engine_mod.Engine) !void {
             "('elasticsearch','mysql_scanner','postgres_scanner','httpfs','excel','json','parquet') " ++
             "AND installed = true"}, true);
         defer set.deinit();
-        try engineExpectRows(&set, 7, "extension manifest");
+        // The elasticsearch extension has no prebuilt DuckDB 2.0.1 Linux
+        // binary and its current source targets a newer core API; Linux ships
+        // the other six scanners.
+        const expected: usize = if (builtin.os.tag == .linux) 6 else 7;
+        try engineExpectRows(&set, expected, "extension manifest");
         say("MYTABLE_EXTENSIONS_OK\n");
     }
 

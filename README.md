@@ -93,29 +93,39 @@ MyTable/
 
 ## Build & run
 
-Windows only for now (MSVC ABI: the prebuilt Skia libraries and the
-cl.exe-compiled wrappers require Visual Studio's "Desktop development with
-C++" workload; Zig 0.17).
+Two targets are supported:
+
+- **Windows** uses the MSVC ABI (the prebuilt Skia libraries and the
+  cl.exe-compiled wrapper require Visual Studio's "Desktop development with
+  C++" workload).
+- **Ubuntu 26.04 Wayland** builds natively and deliberately has **no X11
+  backend**: GLFW is compiled with `_GLFW_WAYLAND` only, and zui sets the
+  Wayland platform hint explicitly. Xorg / Xwayland is never used. See
+  [docs/linux-wayland.md](docs/linux-wayland.md) for the Linux details.
 
 The build needs prebuilt binaries that are **not committed** to the
-repository: Skia's static libraries / ICU data, and DuckDB built with
-MyTable's statically linked extension set (MySQL, PostgreSQL, httpfs, Excel,
-JSON, Elasticsearch). Their exact versions, download locations and SHA-256
-checksums are pinned in `vendor/vendor.lock.json`. Fetch and verify them
-once after cloning:
+repository: Skia's static libraries / ICU data, and DuckDB with MyTable's
+extension set (MySQL, PostgreSQL, httpfs, Excel, JSON; Elasticsearch on
+Windows). Their exact versions, download locations and SHA-256 checksums are
+pinned in `vendor/vendor.lock.json`. Fetch and verify them once after
+cloning:
 
 ```sh
 npm i                          # esbuild for the .zsx → JS build step (Bun also works)
 node scripts/vendor.mjs fetch  # or: zig build vendor
 ```
 
-- Skia 0.81.0 comes from the `rust-skia/skia-binaries` release (key
-  `24dee32a...-x86_64-pc-windows-msvc-d3d-gl-textlayout`).
-- The DuckDB 2.0.1 archive is attached to this repository's
-  `vendor-duckdb-2.0.1` release; `docs/duckdb-2.0.md` documents how it was
-  built and which extension commits are pinned.
+- Skia 0.81.0 comes from the `rust-skia/skia-binaries` release: MSVC
+  `...-x86_64-pc-windows-msvc-d3d-gl-textlayout` on Windows and
+  `...-x86_64-unknown-linux-gnu-gl-textlayout` on Linux.
+- On Linux, DuckDB 2.0.1 is the official `libduckdb.so` plus pinned
+  loadable extensions (`httpfs`, `mysql_scanner`, `postgres_scanner`,
+  `excel`) downloaded by the vendor script. `docs/duckdb-2.0.md` documents
+  the pins.
+- The Windows DuckDB archive is attached to this repository's
+  `vendor-duckdb-2.0.1` release.
 - `node scripts/vendor.mjs check` verifies the worktree against the lock;
-  `node scripts/vendor.mjs pack` rebuilds the DuckDB archive for a release.
+  `node scripts/vendor.mjs pack` rebuilds the Windows DuckDB archive.
   Offline: pass `--skia-archive <file>` / `--duckdb-archive <file>`.
 
 ```sh
@@ -123,6 +133,25 @@ zig build mytable           # the MyTable database manager (DBeaver-style workbe
 zig build zsx           # the zsx markup example
 zig build gallery       # the shadcn/ui-style component gallery
 ```
+
+### Ubuntu 26.04 (Wayland)
+
+```sh
+sudo apt install build-essential cmake ninja-build pkg-config \
+  libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev \
+  libfontconfig1-dev libfreetype-dev libharfbuzz-dev libexpat1-dev \
+  libpng-dev libjpeg-dev libdbus-1-dev libcurl4-openssl-dev \
+  libgl1-mesa-dev libegl1-mesa-dev
+npm i
+node scripts/vendor.mjs fetch
+zig build mytable
+./packaging/linux/build_deb.sh     # zig-out/deb/mytable_<version>_amd64.deb
+```
+
+`build_deb.sh` performs a ReleaseSafe build and installs the binary as
+`/usr/bin/mytable`, with `libzsk.so`, `libduckdb.so` and the pinned DuckDB
+extensions under `/usr/lib/mytable/`. The desktop entry and hicolor icons are
+installed so GNOME can show the app icon and group windows by `mytable`.
 
 Headless checks (drive the window through an event queue and assert on the
 retained tree / framebuffer):
@@ -461,7 +490,7 @@ dispatch tests).
 
 zui's text stack supports the full `element.Style` font surface: family,
 size, weight, italic, letter spacing, line height, color, and underline /
-strikethrough. System fonts (DirectWrite on Windows) resolve by name,
+strikethrough. System fonts (DirectWrite on Windows, FontConfig on Linux) resolve by name,
 e.g. `"Consolas"` or `"Microsoft YaHei"`.
 
 An app can also bundle its own TTFs - no system-wide install:
@@ -498,9 +527,9 @@ host-RPC and embedding documentation.
 ## Notes
 
 - Logging in `src/zsx` and the headless checks writes straight to the Win32
-  stderr handle: Zig 0.17's `std.debug.print` / `std.log` route through the
-  debug `Io`, which intermittently deadlocks and then panics while printing
-  the panic when the process's stderr is a pipe (a hello-world program
-  reproduces it). `zig build test` uses the test runner's own output path,
+  stderr handle (fd 2 on Linux): Zig 0.17's `std.debug.print` / `std.log`
+  route through the debug `Io`, which intermittently deadlocks and then
+  panics while printing the panic when the process's stderr is a pipe (a
+  hello-world program reproduces it). `zig build test` uses the test runner's own output path,
   so run it with a console or redirect (`zig build test > log.txt 2>&1`) if
   it trips that. See `src/zsx/log.zig`.

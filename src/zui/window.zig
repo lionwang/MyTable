@@ -6,11 +6,16 @@ const events = @import("events.zig");
 const glfw = @import("glfw");
 
 const win32 = @import("win32.zig");
-const ime = @import("ime.zig");
-const tsf = @import("tsf.zig");
+const ime = if (builtin.os.tag == .windows) @import("ime.zig") else @import("ime_wayland.zig");
+const tsf = if (builtin.os.tag == .windows) @import("tsf.zig") else @import("tsf_stub.zig");
 
 /// GLFW's native accessor; compiled into the win32 backend sources.
 extern fn glfwGetWin32Window(handle: ?*glfw.GLFWwindow) callconv(.c) win32.HWND;
+
+// The Wayland helpers added by the port's small GLFW patch (vendor/glfw).
+extern fn glfwWaylandGetSerial() callconv(.c) u32;
+extern fn glfwWaylandStartInteractiveMove(handle: ?*glfw.GLFWwindow) callconv(.c) void;
+extern fn glfwWaylandStartInteractiveResize(handle: ?*glfw.GLFWwindow, edges: u32) callconv(.c) void;
 
 pub const CursorShape = enum { arrow, hand, ibeam, vresize, hresize, nwresize, nesresize };
 /// The window edge the cursor is over, for frameless-window resizing.
@@ -58,6 +63,10 @@ pub const Window = struct {
     /// mouse without capturing a press).
     cursor_x: f32 = 0,
     cursor_y: f32 = 0,
+    /// Wayland caption drag arm state (see beginDrag).
+    drag_armed: bool = false,
+    drag_start_x: f32 = 0,
+    drag_start_y: f32 = 0,
     /// The icon loaded from `Config.icon` (owned: destroyed in deinit).
     /// Null when the window was given no icon path.
     icon: ?win32.Icon = null,
@@ -94,6 +103,15 @@ pub const Window = struct {
         const queue = try allocator.create(events.EventQueue);
         queue.* = events.EventQueue.init(allocator);
 
+        if (builtin.os.tag == .linux) {
+            // Wayland only: never let GLFW pick X11/Xwayland, even when
+            // DISPLAY is set alongside WAYLAND_DISPLAY.
+            glfw.glfwInitHint(glfw.GLFW_PLATFORM, glfw.GLFW_PLATFORM_WAYLAND);
+            glfw.glfwInitHint(
+                glfw.GLFW_WAYLAND_LIBDECOR,
+                if (config.system_menu) glfw.GLFW_WAYLAND_PREFER_LIBDECOR else glfw.GLFW_WAYLAND_DISABLE_LIBDECOR,
+            );
+        }
         if (glfw.glfwInit() == 0) return error.GlfwInitFailed;
         errdefer glfw.glfwTerminate();
 
@@ -103,6 +121,9 @@ pub const Window = struct {
         glfw.glfwWindowHint(glfw.GLFW_SCALE_TO_MONITOR, 1);
         glfw.glfwWindowHint(glfw.GLFW_VISIBLE, 1);
         glfw.glfwWindowHint(glfw.GLFW_DECORATED, if (config.system_menu) 1 else 0);
+        if (builtin.os.tag == .linux) {
+            glfw.glfwWindowHintString(glfw.GLFW_WAYLAND_APP_ID, "mytable");
+        }
 
         const title_z = try allocator.allocSentinel(u8, config.title.len, 0);
         @memcpy(title_z[0..config.title.len], config.title);
@@ -139,12 +160,13 @@ pub const Window = struct {
         // any app-side corner painting. Note glfwGetWin32Window is the
         // native handle; the GLFWwindow pointer is not a HWND, so it cannot
         // be passed to DWM directly.
-        if (!config.system_menu) {
+        if (builtin.os.tag == .windows and !config.system_menu) {
             if (glfwGetWin32Window(handle)) |hwnd| win32.roundCorners(hwnd);
         }
         hookIme(handle);
 
-        if (config.icon) |path| {
+        if (config.icon != null and builtin.os.tag == .windows) {
+            const path = config.icon.?;
             // A missing icon is not fatal: the window just keeps the default
             // (GLFW) icon rather than taking the app down.
             self.icon = win32.Icon.loadFile(allocator, path) catch |err| blk: {
@@ -178,7 +200,7 @@ pub const Window = struct {
             if (self.scale <= 0) self.scale = 1.0;
         }
 
-        if (config.center) centerOnPrimary(handle, config.width, config.height);
+        if (config.center and builtin.os.tag == .windows) centerOnPrimary(handle, config.width, config.height);
 
         _ = glfw.glfwSetFramebufferSizeCallback(handle, framebufferSizeCallback);
         _ = glfw.glfwSetWindowSizeCallback(handle, windowSizeCallback);
@@ -263,8 +285,23 @@ pub const Window = struct {
 
     /// Start the native modal resize, as if the press had landed on a real
     /// window border: `PostMessage` runs DefWindowProc's sizing loop, which
-    /// handles edge snapping, the minimum size and the cursor. Windows only.
+    /// handles edge snapping, the minimum size and the cursor. On Wayland it
+    /// sends `xdg_toplevel.resize` with the button-press serial.
     pub fn startResize(self: *Window, edge: ResizeEdge) void {
+        if (builtin.os.tag == .linux) {
+            const edges: u32 = switch (edge) {
+                .left => 1, // XDG_TOPLEVEL_RESIZE_EDGE_LEFT
+                .bottom => 2,
+                .right => 4,
+                .top => 8,
+                .topleft => 1 | 8,
+                .bottomleft => 1 | 2,
+                .topright => 4 | 8,
+                .bottomright => 4 | 2,
+            };
+            glfwWaylandStartInteractiveResize(self.handle, edges);
+            return;
+        }
         if (builtin.os.tag != .windows) return;
         const hwnd = glfwGetWin32Window(self.handle) orelse return;
         _ = win32.ReleaseCapture();
@@ -336,11 +373,41 @@ pub const Window = struct {
         if (self.maximized()) self.restore() else self.maximize();
     }
 
+    /// Arm a caption drag. Windows starts its native move loop immediately;
+    /// Wayland waits for the first few pixels of motion so a quick second
+    /// press can be recognized as a double-click (once xdg_toplevel.move is
+    /// sent the compositor owns the pointer and no second click arrives).
+    pub fn beginDrag(self: *Window, x: f32, y: f32) void {
+        if (builtin.os.tag == .windows) {
+            self.startDrag();
+            return;
+        }
+        self.drag_armed = true;
+        self.drag_start_x = x;
+        self.drag_start_y = y;
+    }
+
+    pub fn dragMotion(self: *Window, x: f32, y: f32) void {
+        if (!self.drag_armed) return;
+        if (@abs(x - self.drag_start_x) < 4 and @abs(y - self.drag_start_y) < 4) return;
+        self.drag_armed = false;
+        if (builtin.os.tag == .linux) glfwWaylandStartInteractiveMove(self.handle);
+    }
+
+    pub fn endDrag(self: *Window) void {
+        self.drag_armed = false;
+    }
+
     /// Start the native modal drag, as if the press had landed on a real
     /// caption: `PostMessage` runs DefWindowProc's move loop, which handles
     /// edge snapping and cancels itself on release. Call from the custom
-    /// title bar's press handler. Windows only.
+    /// title bar's press handler. On Wayland it sends
+    /// `xdg_toplevel.move` with the button-press serial.
     pub fn startDrag(self: Window) void {
+        if (builtin.os.tag == .linux) {
+            glfwWaylandStartInteractiveMove(self.handle);
+            return;
+        }
         if (builtin.os.tag != .windows) return;
         const hwnd = glfwGetWin32Window(self.handle) orelse return;
         _ = win32.ReleaseCapture();
@@ -368,6 +435,10 @@ pub const Window = struct {
     /// Hide the window entirely (not in the taskbar either) - e.g. when
     /// minimizing to a tray icon.
     pub fn hide(self: Window) void {
+        if (builtin.os.tag == .linux) {
+            glfw.glfwHideWindow(self.handle);
+            return;
+        }
         if (builtin.os.tag != .windows) return;
         const hwnd = glfwGetWin32Window(self.handle) orelse return;
         _ = win32.ShowWindow(hwnd, win32.SW_HIDE);
@@ -375,6 +446,10 @@ pub const Window = struct {
 
     /// Undo `hide`.
     pub fn show(self: Window) void {
+        if (builtin.os.tag == .linux) {
+            glfw.glfwShowWindow(self.handle);
+            return;
+        }
         if (builtin.os.tag != .windows) return;
         const hwnd = glfwGetWin32Window(self.handle) orelse return;
         _ = win32.ShowWindow(hwnd, win32.SW_SHOW);
@@ -382,8 +457,13 @@ pub const Window = struct {
 
     /// Bring the window to the foreground - the restore side of the
     /// minimize-to-tray pattern (calls `restore` first if it was
-    /// minimized). Windows only.
+    /// minimized). Uses `xdg-activation` on Wayland.
     pub fn focus(self: *Window) void {
+        if (builtin.os.tag == .linux) {
+            self.restore();
+            glfw.glfwFocusWindow(self.handle);
+            return;
+        }
         if (builtin.os.tag != .windows) return;
         const hwnd = glfwGetWin32Window(self.handle) orelse return;
         self.restore();

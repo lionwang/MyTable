@@ -1,6 +1,9 @@
 //! Ergonomic Zig bindings over the zsk C ABI (Skia).
 const std = @import("std");
+const builtin = @import("builtin");
 const c = @import("zsk");
+const wayland = @import("wayland.zig");
+const glfw = @import("glfw");
 
 /// Initialize the MSVC dynamic-CRT state that Zig's entry point skips
 /// (onexit table + C/C++ static initializers). Must be called once before
@@ -24,8 +27,13 @@ pub fn millis() u64 {
 pub const Context = struct {
     handle: *c.zsk_context,
 
+    fn getGlProc(name: [*c]const u8) callconv(.c) ?*anyopaque {
+        const proc = glfw.glfwGetProcAddress(name) orelse return null;
+        return @ptrCast(@constCast(proc));
+    }
+
     pub fn createGl() !Context {
-        const h = c.zsk_context_create_gl() orelse return error.GpuContextFailed;
+        const h = c.zsk_context_create_gl(&getGlProc) orelse return error.GpuContextFailed;
         return .{ .handle = h };
     }
 
@@ -489,6 +497,7 @@ pub const Paragraph = struct {
 
 /// Replace the Windows clipboard text (UTF-8 in, CF_UNICODETEXT out).
 pub fn clipboardSetText(text: []const u8) bool {
+    if (builtin.os.tag == .linux) return wayland.clipboardSet(text);
     return c.zsk_clipboard_set_text(text.ptr, text.len) != 0;
 }
 
@@ -496,6 +505,7 @@ pub fn clipboardSetText(text: []const u8) bool {
 /// (empty when the clipboard holds no text).
 pub fn clipboardGetText(buf: []u8) []const u8 {
     if (buf.len == 0) return &.{};
+    if (builtin.os.tag == .linux) return wayland.clipboardGet(buf);
     const n = c.zsk_clipboard_get_text(buf.ptr, buf.len);
     return buf[0..@intCast(n)];
 }
@@ -504,6 +514,7 @@ pub fn clipboardGetText(buf: []u8) []const u8 {
 /// (after the built-in retries)? A side-effect-free probe: open and close
 /// again without touching the contents.
 pub fn clipboardLocked() bool {
+    if (builtin.os.tag == .linux) return wayland.clipboardLocked();
     return c.zsk_clipboard_locked() != 0;
 }
 

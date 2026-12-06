@@ -3306,3 +3306,46 @@ GLFWAPI struct wl_surface* glfwGetWaylandWindow(GLFWwindow* handle)
 
 #endif // _GLFW_WAYLAND
 
+
+// ---------------------------------------------------------------------------
+// MyTable additions: interactive move/resize for frameless windows and access
+// to the seat/serial for the app's text-input and clipboard glue. Upstream
+// GLFW keeps xdg_toplevel private; these small accessors avoid exposing the
+// whole _GLFWwindow layout to the application. See docs/linux-wayland.md.
+// ---------------------------------------------------------------------------
+
+static struct xdg_toplevel* zuiWaylandToplevel(_GLFWwindow* window)
+{
+    if (window->wl.libdecor.frame &&
+        _glfw.wl.libdecor.libdecor_frame_get_xdg_toplevel_)
+        return _glfw.wl.libdecor.libdecor_frame_get_xdg_toplevel_(
+            window->wl.libdecor.frame);
+    return window->wl.xdg.toplevel;
+}
+
+GLFWAPI struct wl_seat* glfwWaylandGetSeat(void)
+{
+    return _glfw.wl.seat;
+}
+
+GLFWAPI uint32_t glfwWaylandGetSerial(void)
+{
+    return _glfw.wl.serial;
+}
+
+GLFWAPI void glfwWaylandStartInteractiveMove(GLFWwindow* handle)
+{
+    _GLFWwindow* window = (_GLFWwindow*) handle;
+    struct xdg_toplevel* toplevel = zuiWaylandToplevel(window);
+    if (toplevel && _glfw.wl.seat)
+        xdg_toplevel_move(toplevel, _glfw.wl.seat, _glfw.wl.serial);
+}
+
+GLFWAPI void glfwWaylandStartInteractiveResize(GLFWwindow* handle, uint32_t edges)
+{
+    _GLFWwindow* window = (_GLFWwindow*) handle;
+    struct xdg_toplevel* toplevel = zuiWaylandToplevel(window);
+    if (toplevel && _glfw.wl.seat)
+        xdg_toplevel_resize(toplevel, _glfw.wl.seat, _glfw.wl.serial,
+                            (enum xdg_toplevel_resize_edge) edges);
+}

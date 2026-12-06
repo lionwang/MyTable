@@ -187,4 +187,4 @@ zig build zsx           # run the markup demo window
 - Form controls beyond text (`checkbox`, `radio`, `select`, `range`)
   are not mapped yet — the zui widgets exist (`ui.checkbox` etc.);
   they need a controlled-state registry like the editor's.
-- The window is Windows-only, like zui itself.
+- The window uses GLFW: Win32 on Windows, native Wayland on Ubuntu 26.04.

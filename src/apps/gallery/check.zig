@@ -5,6 +5,7 @@
 //!   zig build gallery-check
 
 const std = @import("std");
+const builtin = @import("builtin");
 const zui = @import("zui");
 const zsx = @import("zsx");
 
@@ -35,8 +36,29 @@ extern "kernel32" fn WriteFile(
 ) callconv(.c) w32.BOOL;
 
 fn say(msg: []const u8) void {
-    var written: u32 = 0;
-    _ = WriteFile(w32.peb().ProcessParameters.hStdError, msg.ptr, @intCast(msg.len), &written, null);
+    if (builtin.os.tag == .windows) {
+        var written: u32 = 0;
+        _ = WriteFile(w32.peb().ProcessParameters.hStdError, msg.ptr, @intCast(msg.len), &written, null);
+        return;
+    }
+    var off: usize = 0;
+    while (off < msg.len) {
+        const n = std.c.write(2, msg.ptr + off, msg.len - off);
+        if (n <= 0) break;
+        off += @intCast(n);
+    }
+}
+
+fn sleepMs(ms: u32) void {
+    if (builtin.os.tag == .windows) {
+        _ = Sleep(ms);
+        return;
+    }
+    var ts: std.c.timespec = .{
+        .sec = @intCast(ms / 1000),
+        .nsec = @intCast((ms % 1000) * 1_000_000),
+    };
+    _ = std.c.nanosleep(&ts, null);
 }
 
 fn sayF(comptime fmt: []const u8, args: anytype) void {
@@ -72,7 +94,7 @@ fn waitText(application: *zui.App, needle: []const u8, max_ms: u32) !void {
     while (waited < max_ms) : (waited += 30) {
         try application.frame();
         if (hasText(application, needle)) return;
-        Sleep(30);
+        sleepMs(30);
     }
     return error.TextMissing;
 }
@@ -126,7 +148,7 @@ pub fn main() !void {
 
     // Let the engine thread mount the tree and the first commit land.
     try pump(&application, 20);
-    Sleep(200);
+    sleepMs(200);
     try pump(&application, 10);
 
     if (!hasText(&application, "shadcn/ui, rendered by zui")) {

@@ -30,7 +30,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { argv, exit, platform } from "node:process";
+import { gunzipSync } from "node:zlib";
+import { argv, exit } from "node:process";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -38,6 +39,16 @@ const lockPath = join(repoRoot, "vendor", "vendor.lock.json");
 const cacheDir = join(repoRoot, ".zig-cache", "vendor");
 
 const groups = ["skia", "duckdb"];
+const platform = process.platform === "linux" ? "linux" : "win32";
+
+/** The per-platform section of a lock group. */
+function platformGroup(name, group) {
+  const platform_group = group[platform];
+  if (!platform_group) {
+    throw new Error(`vendor.lock.json has no '${platform}' entry for ${name}`);
+  }
+  return { ...group, ...platform_group };
+}
 
 function loadLock() {
   return JSON.parse(readFileSync(lockPath, "utf8"));
@@ -68,10 +79,10 @@ function verifyGroup(group) {
 function reportGroup(name, group) {
   const problems = verifyGroup(group);
   if (problems.length === 0) {
-    console.log(`[ok] ${name} ${group.version}: ${Object.keys(group.files).length} files match the lock`);
+    console.log(`[ok] ${name} (${platform}) ${group.version}: ${Object.keys(group.files).length} files match the lock`);
     return true;
   }
-  console.log(`[!!] ${name} ${group.version}: ${problems.length} file(s) missing or modified`);
+  console.log(`[!!] ${name} (${platform}) ${group.version}: ${problems.length} file(s) missing or modified`);
   for (const p of problems) console.log(`     ${p}`);
   return false;
 }
@@ -105,23 +116,34 @@ function resolveUrl(name, group, urlOverride) {
 
 async function download(url, dest) {
   console.log(`[..] downloading ${url}`);
-  let response;
-  try {
-    response = await fetch(url, {
-      redirect: "follow",
-      headers: { "user-agent": "mytable-vendor-fetch" },
-      signal: AbortSignal.timeout(300_000),
-    });
-  } catch (err) {
-    throw new Error(`download failed: ${err.message}\n  ${url}`);
-  }
-  if (!response.ok) {
-    throw new Error(`download failed: HTTP ${response.status} ${response.statusText}\n  ${url}`);
-  }
-  const bytes = Buffer.from(await response.arrayBuffer());
   mkdirSync(dirname(dest), { recursive: true });
-  writeFileSync(dest, bytes);
-  console.log(`[ok] downloaded ${(bytes.length / 1048576).toFixed(1)} MB -> ${dest}`);
+  const proxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy;
+  if (proxy) {
+    // Node's fetch does not honour the proxy environment variables. Use curl
+    // when one is configured (the vendor network in restricted setups).
+    const res = spawnSync("curl", ["-sSL", "--fail", "-x", proxy, "-o", dest, url], {
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    if (res.error) throw res.error;
+    if (res.status !== 0) throw new Error(`download failed: curl exited ${res.status}\n  ${url}`);
+  } else {
+    let response;
+    try {
+      response = await fetch(url, {
+        redirect: "follow",
+        headers: { "user-agent": "mytable-vendor-fetch" },
+        signal: AbortSignal.timeout(300_000),
+      });
+    } catch (err) {
+      throw new Error(`download failed: ${err.message}\n  ${url}`);
+    }
+    if (!response.ok) {
+      throw new Error(`download failed: HTTP ${response.status} ${response.statusText}\n  ${url}`);
+    }
+    writeFileSync(dest, Buffer.from(await response.arrayBuffer()));
+  }
+  const bytes = statSync(dest).size;
+  console.log(`[ok] downloaded ${(bytes / 1048576).toFixed(1)} MB -> ${dest}`);
 }
 
 function runTar(args, options = {}) {
@@ -201,10 +223,55 @@ async function fetchGroup(name, group, archiveOverride, urlOverride) {
   console.log(`[ok] ${name} ${group.version} fetched and verified`);
 }
 
+async function fetchDuckdbLinux(name, group) {
+  if (verifyGroup(group).length === 0) {
+    console.log(`[ok] ${name} (${platform}) ${group.version}: already present and verified`);
+    return;
+  }
+  const cacheDirLinux = join(cacheDir, "duckdb-linux");
+  mkdirSync(cacheDirLinux, { recursive: true });
+
+  // Official DuckDB 2.0.1 shared library.
+  const archive = join(cacheDirLinux, "duckdb-shared-libs-linux-amd64.tar.gz");
+  if (!existsSync(archive) || sha256(archive) !== group.libArchiveSha256) {
+    await download(group.libArchive, archive);
+  }
+  if (sha256(archive) !== group.libArchiveSha256) {
+    throw new Error(`DuckDB archive checksum mismatch: ${archive}`);
+  }
+  const staging = mkdtempSync(join(cacheDirLinux, "extract-"));
+  try {
+    runTar(["-xzf", archive, "-C", staging]);
+    const libSrc = join(staging, "libduckdb.so");
+    const libDst = groupDir(group, "libduckdb.so");
+    mkdirSync(dirname(libDst), { recursive: true });
+    copyFileSync(libSrc, libDst);
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+
+  // Pinned, loadable core extensions for the same DuckDB version.
+  for (const ext of group.extensions) {
+    const gz = join(cacheDirLinux, `${ext}.duckdb_extension.gz`);
+    const url = `${group.extensionBase}${ext}.duckdb_extension.gz`;
+    if (!existsSync(gz)) await download(url, gz);
+    const raw = gunzipSync(readFileSync(gz));
+    const dst = groupDir(group, `extensions/${group.extensionVersion}/${group.extensionPlatform}/${ext}.duckdb_extension`);
+    mkdirSync(dirname(dst), { recursive: true });
+    writeFileSync(dst, raw);
+  }
+
+  const problems = verifyGroup(group);
+  if (problems.length !== 0) {
+    throw new Error(`verification failed after extraction:\n  ${problems.join("\n  ")}`);
+  }
+  console.log(`[ok] ${name} (${platform}) ${group.version} fetched and verified`);
+}
+
 function check() {
   const lock = loadLock();
   let ok = true;
-  for (const name of groups) ok = reportGroup(name, lock[name]) && ok;
+  for (const name of groups) ok = reportGroup(name, platformGroup(name, lock[name])) && ok;
   if (!ok) {
     console.error("\nrun `node scripts/vendor.mjs fetch` to restore the pinned binaries");
     exit(1);
@@ -213,7 +280,7 @@ function check() {
 
 function pack() {
   const lock = loadLock();
-  const group = lock.duckdb;
+  const group = platformGroup("duckdb", lock.duckdb);
   const problems = verifyGroup(group);
   if (problems.length !== 0) {
     throw new Error(`cannot pack: the DuckDB files do not match the lock:\n  ${problems.join("\n  ")}`);
@@ -266,13 +333,18 @@ async function main() {
     case "fetch": {
       const lock = loadLock();
       for (const name of groups) {
+        const group = platformGroup(name, lock[name]);
+        if (platform === "linux" && name === "duckdb" && !options["duckdb-archive"]) {
+          await fetchDuckdbLinux(name, group);
+          continue;
+        }
         const archiveOverride =
           options[`${name}-archive`] ||
           process.env[`MYTABLE_${name.toUpperCase()}_ARCHIVE`] ||
           null;
         const urlOverride =
           name === "duckdb" ? process.env.MYTABLE_DUCKDB_VENDOR_URL || null : null;
-        await fetchGroup(name, lock[name], archiveOverride, urlOverride);
+        await fetchGroup(name, group, archiveOverride, urlOverride);
       }
       check();
       break;

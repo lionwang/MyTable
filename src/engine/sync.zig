@@ -1,11 +1,11 @@
-//! Minimal Win32 locking primitives for the engine's worker mailbox.
+//! Minimal blocking synchronization for the engine's worker mailbox.
 //!
-//! Zig 0.17's `std.Thread.Mutex` grew an `Io` parameter for the new async
-//! runtime; the engine needs plain blocking OS synchronization, and zui is a
-//! Windows-only stack anyway (see `zui.win32`), so the few kernel32 calls are
-//! declared here directly.
+//! Windows uses kernel32 critical sections / condition variables; Linux uses
+//! pthreads (the apps link libc on Linux anyway).
 
 const std = @import("std");
+const builtin = @import("builtin");
+const windows = builtin.os.tag == .windows;
 
 /// RTL_CRITICAL_SECTION (40 bytes on x64): the layout is internal to Win32,
 /// but `InitializeCriticalSection` fills whatever we hand it, so only the size
@@ -35,7 +35,7 @@ extern "kernel32" fn SleepConditionVariableCS(
     dw_milliseconds: u32,
 ) callconv(.c) i32;
 
-pub const Mutex = struct {
+pub const Mutex = if (windows) struct {
     cs: CRITICAL_SECTION = .{},
     initialized: bool = false,
 
@@ -54,9 +54,23 @@ pub const Mutex = struct {
     pub fn deinit(self: *Mutex) void {
         if (self.initialized) DeleteCriticalSection(&self.cs);
     }
+} else struct {
+    cs: std.c.pthread_mutex_t = std.c.PTHREAD_MUTEX_INITIALIZER,
+
+    pub fn lock(self: *Mutex) void {
+        _ = std.c.pthread_mutex_lock(&self.cs);
+    }
+
+    pub fn unlock(self: *Mutex) void {
+        _ = std.c.pthread_mutex_unlock(&self.cs);
+    }
+
+    pub fn deinit(self: *Mutex) void {
+        _ = std.c.pthread_mutex_destroy(&self.cs);
+    }
 };
 
-pub const Condition = struct {
+pub const Condition = if (windows) struct {
     cv: CONDITION_VARIABLE = .{},
 
     /// The caller must hold `mutex`; it is released while waiting and
@@ -68,12 +82,25 @@ pub const Condition = struct {
     pub fn signal(self: *Condition) void {
         WakeConditionVariable(&self.cv);
     }
+} else struct {
+    cv: std.c.pthread_cond_t = std.c.PTHREAD_COND_INITIALIZER,
+
+    pub fn wait(self: *Condition, mutex: *Mutex) void {
+        _ = std.c.pthread_cond_wait(&self.cv, &mutex.cs);
+    }
+
+    pub fn signal(self: *Condition) void {
+        _ = std.c.pthread_cond_signal(&self.cv);
+    }
 };
 
 extern "kernel32" fn GetTickCount64() callconv(.c) u64;
 
-/// Milliseconds since boot; `std.time.milliTimestamp` is gone in 0.17 and the
-/// engine only needs elapsed wall time.
+/// Milliseconds since an arbitrary monotonic origin. Only elapsed time is
+/// meaningful (the engine's worker timeouts and the UI's input throttle).
 pub fn millis() u64 {
-    return GetTickCount64();
+    if (windows) return GetTickCount64();
+    var ts: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.MONOTONIC, &ts);
+    return @as(u64, @intCast(ts.sec)) * 1000 + @as(u64, @intCast(ts.nsec)) / 1_000_000;
 }

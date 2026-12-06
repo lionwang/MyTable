@@ -1,18 +1,16 @@
 //! Logging that bypasses Zig's debug `Io`.
 //!
-//! `std.debug.print` and `std.log` route through `std.Options.debug_io`,
-//! and in this toolchain (Zig 0.17) that path intermittently deadlocks and
-//! then panics while printing the panic ("thread aborting due to recursive
-//! panic") when the process's stderr is a pipe - which is exactly how
-//! `zig build` runs its checks. The failure hits prints from any thread,
-//! including single-threaded ones, and the headless checks reproduce it
-//! deterministically. Writing straight to the Win32 stderr handle avoids
-//! the whole machinery, so every zsx log call (UI thread and engine thread
-//! alike) goes through here.
-//!
-//! Windows only, like the rest of zui.
+//! `std.debug.print` and `std.log` route through `std.Options.debug_io`, and
+//! in this toolchain (Zig 0.17) that path intermittently deadlocks when the
+//! process's stderr is a pipe - which is exactly how `zig build` runs its
+//! checks. Writing straight to the stderr file descriptor avoids the whole
+//! machinery, so every zsx log call (UI thread and engine thread alike) goes
+//! through here.
 
 const std = @import("std");
+const builtin = @import("builtin");
+
+const windows = builtin.os.tag == .windows;
 const w32 = std.os.windows;
 
 extern "kernel32" fn WriteFile(
@@ -24,8 +22,17 @@ extern "kernel32" fn WriteFile(
 ) callconv(.c) w32.BOOL;
 
 fn write(msg: []const u8) void {
-    var written: u32 = 0;
-    _ = WriteFile(w32.peb().ProcessParameters.hStdError, msg.ptr, @intCast(msg.len), &written, null);
+    if (windows) {
+        var written: u32 = 0;
+        _ = WriteFile(w32.peb().ProcessParameters.hStdError, msg.ptr, @intCast(msg.len), &written, null);
+    } else {
+        var off: usize = 0;
+        while (off < msg.len) {
+            const n = std.c.write(2, msg.ptr + off, msg.len - off);
+            if (n <= 0) return;
+            off += @intCast(n);
+        }
+    }
 }
 
 fn emit(comptime tag: []const u8, comptime fmt: []const u8, args: anytype) void {
