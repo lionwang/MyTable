@@ -975,6 +975,8 @@ pub fn main() !void {
         try application.frame();
         win.queue.push(.{ .mouse_button = .{ .button = .left, .action = .release, .mods = .{}, .x = before + 48, .y = y } });
         try application.frame();
+        sleepMs(100);
+        try application.frame();
         const after = railDividerX(&application) orelse {
             say("FAIL: the rail divider vanished after the drag\n");
             return error.RailDividerMissing;
@@ -990,6 +992,8 @@ pub fn main() !void {
         win.queue.push(.{ .cursor_move = .{ .x = before, .y = y } });
         try application.frame();
         win.queue.push(.{ .mouse_button = .{ .button = .left, .action = .release, .mods = .{}, .x = before, .y = y } });
+        try application.frame();
+        sleepMs(100);
         try application.frame();
         const restored = railDividerX(&application) orelse before;
         if (restored < before - 4 or restored > before + 4) {
@@ -2610,6 +2614,8 @@ pub fn main() !void {
             try expectTextWaited(&application, "选择数据库类型", 4000);
             try expectTextWaited(&application, "MySQL", 2000);
             try clickText(&application, "MySQL", true);
+            sleepMs(200);
+            try application.frame();
             try clickText(&application, "下一步", true);
             try expectTextWaited(&application, "连接信息", 4000);
             try expectTextWaited(&application, "保存并连接", 2000);
