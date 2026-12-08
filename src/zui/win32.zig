@@ -4,9 +4,13 @@
 //! `glfw3native.h` would drag in): only a handful of stable ABI symbols are
 //! needed - handles, window styles, icon loading and the notification-area
 //! structs - and translate-c of the full Windows headers is slow and noisy.
-//! Windows only: every caller guards on `builtin.os.tag`.
+//! The Windows types/functions are guarded by `builtin.os.tag`; the same
+//! file also hosts the small POSIX/XDG system-service counterparts used on
+//! Linux (paths, file IO, dialogs, HTTP).
 
 const std = @import("std");
+const builtin = @import("builtin");
+const windows = builtin.os.tag == .windows;
 
 pub const HWND = ?*anyopaque;
 pub const HICON = ?*anyopaque;
@@ -277,10 +281,36 @@ pub extern "shell32" fn ShellExecuteW(
 /// to, whatever the working directory is.
 pub extern "kernel32" fn GetModuleFileNameW(hModule: HMODULE, lpFilename: ?[*:0]u16, nSize: u32) u32;
 
+/// The directory containing the running executable (allocator-owned).
+/// Used to find bundled runtime assets next to the binary.
+pub fn exeDir(allocator: std.mem.Allocator) ?[]u8 {
+    if (!windows) {
+        var buf: [4096]u8 = undefined;
+        const n = std.c.readlink("/proc/self/exe", &buf, buf.len);
+        if (n <= 0) return null;
+        const exe = buf[0..@intCast(n)];
+        const dir = std.fs.path.dirname(exe) orelse return null;
+        return allocator.dupe(u8, dir) catch null;
+    }
+    var wbuf: [1024]u16 = undefined;
+    const len = GetModuleFileNameW(null, @ptrCast(&wbuf), wbuf.len);
+    if (len == 0) return null;
+    const exe = std.unicode.utf16LeToUtf8Alloc(allocator, wbuf[0..len]) catch return null;
+    defer allocator.free(exe);
+    const dir = std.fs.path.dirname(exe) orelse return null;
+    return allocator.dupe(u8, dir) catch null;
+}
+
 /// Open a URL or file path with the system default handler (UTF-8 in).
 /// Returns false when the shell refuses (a return value of 32 or less).
 /// Uses the page allocator for the transient UTF-16 conversion.
 pub fn openUrl(url: []const u8) bool {
+    if (!windows) {
+        const allocator = std.heap.page_allocator;
+        const z = dupeZ(allocator, url) catch return false;
+        defer allocator.free(z);
+        return zui_linux_open_url(z.ptr) != 0;
+    }
     const allocator = std.heap.page_allocator;
     const wurl = std.unicode.utf8ToUtf16LeAllocZ(allocator, url) catch return false;
     defer allocator.free(wurl);
@@ -334,6 +364,7 @@ pub const OFN_OVERWRITEPROMPT: u32 = 0x0000_0002;
 /// by lpstrDefExt when omitted). Returns the picked path (UTF-8,
 /// allocator-owned), or null when the user cancelled.
 pub fn pickSaveFile(allocator: std.mem.Allocator, title: []const u8, filter: []const u8, defaultName: []const u8) ?[]u8 {
+    if (!windows) return linuxPickFile(allocator, true, title, filter, defaultName);
     var file_buf: [4096]u16 = undefined;
     @memset(&file_buf, 0);
     // Seed the file name box; the buffer keeps room for a longer edited path.
@@ -378,6 +409,7 @@ pub fn pickSaveFile(allocator: std.mem.Allocator, title: []const u8, filter: []c
 /// separated pairs, double-NUL terminated) as a UTF-8 string - this helper
 /// converts the embedded NULs along the way.
 pub fn pickOpenFile(allocator: std.mem.Allocator, title: []const u8, filter: []const u8) ?[]u8 {
+    if (!windows) return linuxPickFile(allocator, false, title, filter, "");
     var file_buf: [4096]u16 = undefined;
     @memset(&file_buf, 0);
     const wtitle = std.unicode.utf8ToUtf16LeAllocZ(allocator, title) catch return null;
@@ -475,7 +507,10 @@ pub const winhttp_port_http: u16 = 80;
 /// Returns the response body (allocator-owned) plus the HTTP status (0 on
 /// transport failure). Basic auth is sent when both user and pass are
 /// non-empty. No redirects are followed.
-pub fn httpGet(allocator: std.mem.Allocator, url: []const u8, user: ?[]const u8, pass: ?[]const u8) !struct { status: u32, body: []u8 } {
+pub const HttpResult = struct { status: u32, body: []u8 };
+
+pub fn httpGet(allocator: std.mem.Allocator, url: []const u8, user: ?[]const u8, pass: ?[]const u8) !HttpResult {
+    if (!windows) return linuxHttpGet(allocator, url, user, pass);
     const url_parsed = parseUrl(url) orelse return error.InvalidUrl;
 
     const port: u16 = url_parsed.port orelse
@@ -632,6 +667,7 @@ pub extern "kernel32" fn GetEnvironmentVariableW(
 
 /// `%APPDATA%\MyTable\name`, or null when APPDATA is unset. Allocator-owned.
 pub fn appDataPath(allocator: std.mem.Allocator, sub: []const u8) ![]u8 {
+    if (!windows) return linuxAppDataPath(allocator, sub);
     var wname: [256]u16 = undefined;
     const wappdata = std.unicode.utf8ToUtf16LeAllocZ(allocator, "APPDATA") catch return error.Oom;
     defer allocator.free(wappdata);
@@ -644,6 +680,7 @@ pub fn appDataPath(allocator: std.mem.Allocator, sub: []const u8) ![]u8 {
 
 /// Read a whole UTF-8 file (allocator-owned). Null when it does not exist.
 pub fn readFileAlloc(allocator: std.mem.Allocator, path: []const u8) ?[]u8 {
+    if (!windows) return linuxReadFileAlloc(allocator, path);
     const wpath = std.unicode.utf8ToUtf16LeAllocZ(allocator, path) catch return null;
     defer allocator.free(wpath);
     const h = CreateFileW(wpath.ptr, GENERIC_READ, FILE_SHARE_READ, null, OPEN_EXISTING, 0, null);
@@ -662,6 +699,7 @@ pub fn readFileAlloc(allocator: std.mem.Allocator, path: []const u8) ?[]u8 {
 /// Overwrite a UTF-8 file (creating the directories along the way is the
 /// caller's job).
 pub fn writeFile(allocator: std.mem.Allocator, path: []const u8, data: []const u8) bool {
+    if (!windows) return linuxWriteFile(allocator, path, data, false);
     const wpath = std.unicode.utf8ToUtf16LeAllocZ(allocator, path) catch return false;
     defer allocator.free(wpath);
     const h = CreateFileW(wpath.ptr, GENERIC_WRITE, 0, null, CREATE_ALWAYS, 0, null);
@@ -680,6 +718,7 @@ pub fn writeFile(allocator: std.mem.Allocator, path: []const u8, data: []const u
 
 /// Append `data` to a UTF-8 file, creating it when missing.
 pub fn appendFile(allocator: std.mem.Allocator, path: []const u8, data: []const u8) bool {
+    if (!windows) return linuxWriteFile(allocator, path, data, true);
     const wpath = std.unicode.utf8ToUtf16LeAllocZ(allocator, path) catch return false;
     defer allocator.free(wpath);
     const h = CreateFileW(wpath.ptr, FILE_APPEND_DATA, 0, null, OPEN_ALWAYS, 0, null);
@@ -702,6 +741,7 @@ extern "kernel32" fn CreateDirectoryW(path_name: [*:0]const u16, security_attrib
 /// final component included). Per-prefix mkdirs; already-exists and drive
 /// roots are ignored - a following read/write reports any real problem.
 pub fn ensureDir(alloc: std.mem.Allocator, path: []const u8) void {
+    if (!windows) return linuxEnsureDir(alloc, path);
     // Walk the separators and mkdir each prefix. The drive root ("X:\")
     // seeds the walk: mkdir of a bare drive fails harmlessly, so the
     // absolute prefixes are built straight from `path` (a component
@@ -738,6 +778,7 @@ pub const Icon = struct {
     /// loads no matter what the working directory is. Returns
     /// `error.IconLoadFailed` when neither variant could be loaded.
     pub fn loadFile(allocator: std.mem.Allocator, path: []const u8) !Icon {
+        if (!windows) return error.IconLoadFailed;
         const candidates = exeRelativeCandidates(allocator, path) catch &.{path};
 
         for (candidates) |candidate| {
@@ -795,8 +836,157 @@ pub const Icon = struct {
 
     /// Release the handles loaded by `loadFile`; safe to call twice.
     pub fn destroy(self: *Icon) void {
+        if (!windows) {
+            self.* = .{};
+            return;
+        }
         if (self.big) |h| _ = DestroyIcon(h);
         if (self.small) |h| _ = DestroyIcon(h);
         self.* = .{};
     }
 };
+
+// ---------------------------------------------------------------------------
+// Linux (POSIX / XDG) counterparts of the small system services above.
+//
+// The names stay under `win32` for call-site compatibility, but on Linux
+// these are ordinary POSIX / libcurl / XDG-portal operations.
+// ---------------------------------------------------------------------------
+
+fn dupeZ(allocator: std.mem.Allocator, s: []const u8) ![:0]u8 {
+    const out = try allocator.allocSentinel(u8, s.len, 0);
+    @memcpy(out[0..s.len], s);
+    return out;
+}
+
+extern fn zui_linux_open_url(url: [*:0]const u8) c_int;
+extern fn zui_linux_pick_file(
+    save: c_int,
+    title: [*:0]const u8,
+    filter: [*:0]const u8,
+    default_name: [*:0]const u8,
+    out: [*]u8,
+    cap: usize,
+) isize;
+extern fn zui_linux_http_get(
+    url: [*:0]const u8,
+    user: ?[*:0]const u8,
+    pass: ?[*:0]const u8,
+    body: *?[*]u8,
+    body_len: *usize,
+) c_int;
+extern fn zui_linux_free(ptr: ?*anyopaque) void;
+
+fn linuxAppDataPath(allocator: std.mem.Allocator, sub: []const u8) ![]u8 {
+    const config = std.c.getenv("XDG_CONFIG_HOME");
+    if (config) |p| {
+        if (p[0] != 0) {
+            return std.fs.path.join(allocator, &.{ std.mem.span(p), "MyTable", sub });
+        }
+    }
+    const home = std.c.getenv("HOME") orelse return error.NoAppData;
+    if (home[0] == 0) return error.NoAppData;
+    return std.fs.path.join(allocator, &.{ std.mem.span(home), ".config", "MyTable", sub });
+}
+
+fn linuxPickFile(
+    allocator: std.mem.Allocator,
+    save: bool,
+    title: []const u8,
+    filter: []const u8,
+    default_name: []const u8,
+) ?[]u8 {
+    const title_z = dupeZ(allocator, title) catch return null;
+    defer allocator.free(title_z);
+    const filter_z = dupeZ(allocator, filter) catch return null;
+    defer allocator.free(filter_z);
+    const name_z = dupeZ(allocator, default_name) catch return null;
+    defer allocator.free(name_z);
+    var buf: [4096]u8 = undefined;
+    const n = zui_linux_pick_file(
+        if (save) 1 else 0,
+        title_z.ptr,
+        filter_z.ptr,
+        name_z.ptr,
+        &buf,
+        buf.len,
+    );
+    if (n <= 0) return null;
+    return allocator.dupe(u8, buf[0..@intCast(n)]) catch null;
+}
+
+fn linuxHttpGet(
+    allocator: std.mem.Allocator,
+    url: []const u8,
+    user: ?[]const u8,
+    pass: ?[]const u8,
+) !HttpResult {
+    const url_z = try dupeZ(allocator, url);
+    defer allocator.free(url_z);
+    const user_z = if (user) |u| try dupeZ(allocator, u) else null;
+    defer if (user_z) |u| allocator.free(u);
+    const pass_z = if (pass) |p| try dupeZ(allocator, p) else null;
+    defer if (pass_z) |p| allocator.free(p);
+    var body: ?[*]u8 = null;
+    var body_len: usize = 0;
+    const status = zui_linux_http_get(url_z.ptr, if (user_z) |u| u.ptr else null, if (pass_z) |p| p.ptr else null, &body, &body_len);
+    if (status < 0) return error.HttpRequestFailed;
+    defer zui_linux_free(if (body) |b| @ptrCast(b) else null);
+    const copy = try allocator.dupe(u8, if (body) |b| b[0..body_len] else &.{});
+    return .{ .status = @intCast(status), .body = copy };
+}
+
+fn linuxReadFileAlloc(allocator: std.mem.Allocator, path: []const u8) ?[]u8 {
+    const path_z = dupeZ(allocator, path) catch return null;
+    defer allocator.free(path_z);
+    const fd = std.c.open(path_z.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true });
+    if (fd < 0) return null;
+    defer _ = std.c.close(fd);
+    var out: std.ArrayList(u8) = .empty;
+    var tmp: [8192]u8 = undefined;
+    while (true) {
+        const n = std.c.read(fd, &tmp, tmp.len);
+        if (n < 0) {
+            out.deinit(allocator);
+            return null;
+        }
+        if (n == 0) break;
+        out.appendSlice(allocator, tmp[0..@intCast(n)]) catch {
+            out.deinit(allocator);
+            return null;
+        };
+    }
+    return out.toOwnedSlice(allocator) catch null;
+}
+
+fn linuxWriteFile(allocator: std.mem.Allocator, path: []const u8, data: []const u8, append: bool) bool {
+    const path_z = dupeZ(allocator, path) catch return false;
+    defer allocator.free(path_z);
+    const flags: std.c.O = if (append)
+        .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true, .CLOEXEC = true }
+    else
+        .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true };
+    const fd = std.c.open(path_z.ptr, flags, @as(std.c.mode_t, 0o644));
+    if (fd < 0) return false;
+    defer _ = std.c.close(fd);
+    var written: usize = 0;
+    while (written < data.len) {
+        const n = std.c.write(fd, data.ptr + written, data.len - written);
+        if (n <= 0) return false;
+        written += @intCast(n);
+    }
+    return true;
+}
+
+fn linuxEnsureDir(allocator: std.mem.Allocator, path: []const u8) void {
+    if (path.len == 0) return;
+    var i: usize = 1; // keep the leading '/'
+    while (i <= path.len) : (i += 1) {
+        if (i < path.len and path[i] != '/') continue;
+        const prefix = path[0..i];
+        if (prefix.len == 0) continue;
+        const prefix_z = dupeZ(allocator, prefix) catch return;
+        defer allocator.free(prefix_z);
+        _ = std.c.mkdir(prefix_z.ptr, @as(std.c.mode_t, 0o755));
+    }
+}

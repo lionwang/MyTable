@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=MyTable
+GenericName=Database Workbench
+Comment=SQL workbench and data table manager
+Exec=mytable
+Icon=mytable
+Terminal=false
+Categories=Development;Database;Utility;
+Keywords=sql;database;duckdb;mysql;postgres;
+StartupNotify=true
+StartupWMClass=mytable

@@ -25,7 +25,7 @@ test "bridge: a bare text node" {
     defer arena.deinit();
     var ctx_storage: zui.Context = undefined;
     const ctx = testCtx(arena.allocator(), &ctx_storage);
-    const el = try bridge.buildElement(undefined, ctx,
+    const el = try bridge.buildElement(null, ctx,
         \\{"type":"Text","style":{"color":"#eaeaea","fontSize":18},"text":"hello"}
     );
     try std.testing.expect(el == .text);
@@ -39,7 +39,7 @@ test "bridge: a view with flex and padding" {
     defer arena.deinit();
     var ctx_storage: zui.Context = undefined;
     const ctx = testCtx(arena.allocator(), &ctx_storage);
-    const el = try bridge.buildElement(undefined, ctx,
+    const el = try bridge.buildElement(null, ctx,
         \\{"type":"View","style":{"flexGrow":1,"backgroundColor":"#1e1e2e","padding":24,"justifyContent":"center"},"children":[]}
     );
     try std.testing.expect(el == .rect);
@@ -54,7 +54,7 @@ test "bridge: nested children keep their styles" {
     defer arena.deinit();
     var ctx_storage: zui.Context = undefined;
     const ctx = testCtx(arena.allocator(), &ctx_storage);
-    const el = try bridge.buildElement(undefined, ctx,
+    const el = try bridge.buildElement(null, ctx,
         \\{"type":"View","style":{"flexDirection":"row","gap":12},
         \\ "children":[
         \\   {"type":"Text","style":{"color":"#ffffff"},"text":"a"},
@@ -73,7 +73,7 @@ test "bridge: colors in the three hex widths" {
     defer arena.deinit();
     var ctx_storage: zui.Context = undefined;
     const ctx = testCtx(arena.allocator(), &ctx_storage);
-    const el = try bridge.buildElement(undefined, ctx,
+    const el = try bridge.buildElement(null, ctx,
         \\{"type":"View","style":{"backgroundColor":"#abc","color":"#11223344","borderColor":"#ff8800"},"children":[]}
     );
     try std.testing.expectEqual(@as(u32, 0xFFAABBCC), el.rect.style.background);
@@ -90,7 +90,7 @@ test "bridge: uppercase hex letters are 10..15, not 0..5" {
     defer arena.deinit();
     var ctx_storage: zui.Context = undefined;
     const ctx = testCtx(arena.allocator(), &ctx_storage);
-    const el = try bridge.buildElement(undefined, ctx,
+    const el = try bridge.buildElement(null, ctx,
         \\{"type":"View","style":{"backgroundColor":"#FFFFFF","color":"#2563EB"},"children":[]}
     );
     try std.testing.expectEqual(@as(u32, 0xFFFFFFFF), el.rect.style.background);
@@ -102,7 +102,7 @@ test "bridge: edges as array and object" {
     defer arena.deinit();
     var ctx_storage: zui.Context = undefined;
     const ctx = testCtx(arena.allocator(), &ctx_storage);
-    const el = try bridge.buildElement(undefined, ctx,
+    const el = try bridge.buildElement(null, ctx,
         \\{"type":"View","style":{"margin":[12,8],"padding":{"left":4,"top":2},"border":1},"children":[]}
     );
     try std.testing.expectEqual(@as(f32, 12), el.rect.style.margin.top);
@@ -118,7 +118,7 @@ test "bridge: a snapshot broken midway still builds the rest" {
     var ctx_storage: zui.Context = undefined;
     const ctx = testCtx(arena.allocator(), &ctx_storage);
     // The second child is not an object: it is skipped, the first survives.
-    const el = try bridge.buildElement(undefined, ctx,
+    const el = try bridge.buildElement(null, ctx,
         \\{"type":"View","style":null,"children":[
         \\  {"type":"Text","style":null,"text":"survivor"},
         \\  "not-a-node"
@@ -135,7 +135,7 @@ test "bridge: invalid JSON fails the build" {
     const ctx = testCtx(arena.allocator(), &ctx_storage);
     try std.testing.expectError(
         error.InvalidSnapshot,
-        bridge.buildElement(undefined, ctx, "{not json"),
+        bridge.buildElement(null, ctx, "{not json"),
     );
 }
 
@@ -402,4 +402,3 @@ test "bridge: a text node carries its own click handler" {
     try std.testing.expect(el.text.onclick != null);
     try std.testing.expect(el.text.cursor == .hand);
 }
-

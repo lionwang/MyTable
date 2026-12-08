@@ -7,6 +7,7 @@
 //! into one small loop.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const element = @import("element.zig");
 const context_mod = @import("context.zig");
 const node = @import("node.zig");
@@ -20,9 +21,10 @@ const events = @import("events.zig");
 const widgets = @import("widgets/widgets.zig");
 
 const glfw = @import("glfw");
-const ime = @import("ime.zig");
+const ime = if (builtin.os.tag == .windows) @import("ime.zig") else @import("ime_wayland.zig");
 const win32 = @import("win32.zig");
-const tsf = @import("tsf.zig");
+const tsf = if (builtin.os.tag == .windows) @import("tsf.zig") else @import("tsf_stub.zig");
+const wayland = @import("wayland.zig");
 
 /// Configuration for `App.init`.
 // A font file to bundle with an app: loaded at startup and registered
@@ -199,14 +201,17 @@ pub const App = struct {
             .icon = config.icon,
         });
         errdefer win.deinit(allocator);
-        // The editors render the IME preedit inline; they read the input
-        // context through this module-global window handle.
-        ime.setWindow(win.nativeHandle());
-        // Become a TSF application (the Chrome-style IME integration): the
-        // input methods then anchor their candidate window on the answers
-        // of our text store. Falls back to the legacy IMM32 behavior when
-        // TSF is unavailable.
-        if (config.enable_tsf) tsf.activate(win.nativeHandle());
+        if (builtin.os.tag == .windows) {
+            // The editors render the IME preedit inline; they read the input
+            // context through this module-global window handle.
+            ime.setWindow(win.nativeHandle());
+            // Become a TSF application (the Chrome-style IME integration).
+            if (config.enable_tsf) tsf.activate(win.nativeHandle());
+        } else {
+            // Wayland text-input-v3 + clipboard bind to GLFW's existing
+            // wl_display/wl_seat.
+            wayland.init();
+        }
 
         var skia_ctx = try skia.Context.createGl();
         errdefer skia_ctx.destroy();
@@ -258,7 +263,7 @@ pub const App = struct {
     }
 
     pub fn deinit(self: *App) void {
-        tsf.deactivate();
+        if (builtin.os.tag == .windows) tsf.deactivate() else wayland.deinit();
         const alloc = self.allocator;
         self.root_node.destroy();
         self.stroke_paint.destroy();
@@ -332,6 +337,11 @@ pub const App = struct {
         // already cleared, so `isComposing` alone would let it through.
         const was_composing = self.was_composing;
         const polled = self.window.pollEvents();
+        // text-input-v3 commit and GLFW's synthesized char for the same key
+        // arrive in the same poll batch. When a commit is queued, drop the
+        // raw char; synthetic test events (no compositor commit) still flow
+        // through the normal path.
+        const text_commit_pending = builtin.os.tag == .linux and wayland.pendingCommits() > 0;
         if (polled.len > 0) self.last_input_ms = skia.millis();
         for (polled) |event| {
             switch (event) {
@@ -345,7 +355,7 @@ pub const App = struct {
                     // the very Escape that merely cancels the composition.
                     // The *committing* key arrives with the composition
                     // already cleared, so `was_composing` drops it too.
-                    if (ime.isComposing(self.window.nativeHandle()) or was_composing) continue;
+                    if (self.imeComposing() or was_composing) continue;
                     const is_up = k.action == .release;
                     var ev = events.KeyEvent{
                         .key = k.key,
@@ -385,6 +395,7 @@ pub const App = struct {
                     }
                 },
                 .char => |c| {
+                    if (text_commit_pending) continue;
                     if (self.suppress_next_char) {
                         self.suppress_next_char = false;
                         continue;
@@ -404,6 +415,7 @@ pub const App = struct {
                     if (c.x == self.last_move_x and c.y == self.last_move_y) continue;
                     self.last_move_x = c.x;
                     self.last_move_y = c.y;
+                    self.window.dragMotion(c.x, c.y);
                     if (self.scroll_drag != null) {
                         self.moveScrollDrag(c.y);
                         continue;
@@ -499,6 +511,7 @@ pub const App = struct {
                         },
                         .release => {
                             self.left_down = false;
+                            self.window.endDrag();
                             self.scroll_drag = null;
                             if (self.active_node) |a| {
                                 if (dispatch.contains(self.root_node, a)) {
@@ -579,8 +592,17 @@ pub const App = struct {
         // Remember the composition state for the next poll (see the key
         // dispatch above), and snapshot the preedit itself: the editors
         // render it inline at the caret while building this frame's tree.
-        self.was_composing = ime.isComposing(self.window.nativeHandle());
+        self.was_composing = self.imeComposing();
         ime.updatePreedit();
+        // Apply text-input-v3 commits in arrival order. The C glue buffers
+        // them until this point so the UI thread owns tree mutation.
+        if (builtin.os.tag == .linux) {
+            while (true) {
+                const commit = wayland.takeCommit();
+                if (commit.len == 0) break;
+                self.dispatchCommittedText(commit);
+            }
+        }
         try self.present();
     }
 
@@ -713,11 +735,20 @@ pub const App = struct {
         // Point the input method's composition and candidate windows at the
         // caret of the focused text element (the app draws its own caret, so
         // without this the IME has no position at all).
+        if (builtin.os.tag == .linux) {
+            const focused = self.focusValid();
+            ime.setTextFocus(focused != null and focused.?.onchar != null, false);
+        }
         self.updateImeCaret();
 
         // ---- paint ----------------------------------------------------
         const canvas = self.surface.canvas();
         canvas.clear(self.config.background);
+        // Layout is logical; the framebuffer is physical. On Wayland the
+        // content scale can be fractional (125%, 150%, ...), so every draw
+        // call has to be scaled onto the actual surface.
+        canvas.save();
+        if (scale != 1.0) canvas.scale(scale, scale);
 
         var pctx: paint.PaintContext = .{
             .canvas = canvas,
@@ -727,6 +758,7 @@ pub const App = struct {
             .stroke = self.stroke_paint,
         };
         try paint.paint(&pctx, self.root_node);
+        canvas.restore();
 
         self.surface.flushAndSubmit();
 
@@ -910,6 +942,27 @@ pub const App = struct {
         }
     }
 
+    /// True while an IME composition is active. Windows polls the IMM/TSF
+    /// context; Wayland keeps the state in the text-input glue.
+    fn imeComposing(self: *App) bool {
+        if (builtin.os.tag == .windows) return ime.isComposing(self.window.nativeHandle());
+        return ime.isComposing();
+    }
+
+    /// Insert an IME-committed string into the focused editor through the
+    /// normal character path (one codepoint at a time, matching the editors'
+    /// existing insertion and undo grouping).
+    fn dispatchCommittedText(self: *App, text: []const u8) void {
+        const focus = self.focusValid();
+        var view = std.unicode.Utf8View.init(text) catch return;
+        var it = view.iterator();
+        while (it.nextCodepoint()) |cp| {
+            var ev = events.CharEvent{ .codepoint = cp, .mods = .{} };
+            ev.target = @ptrCast(focus);
+            dispatch.dispatchChar(self.root_node, focus, &ev);
+        }
+    }
+
     /// The focus node, but only if it is still part of the tree (reconciliation
     /// may have pruned it between frames).
     fn focusValid(self: *App) ?*node.Node {
@@ -997,6 +1050,14 @@ pub const App = struct {
     /// composition cursor. Without a marker the caret bar's bottom-left is
     /// the anchor.
     fn updateImeCaret(self: *App) void {
+        if (builtin.os.tag == .linux) {
+            const focus = self.focusValid() orelse return;
+            const anchor = findImeAnchor(focus) orelse findCaretRect(focus) orelse return;
+            // text-input-v3 set_cursor_rectangle is in surface-local
+            // (logical) coordinates, unlike the Win32 screen-pixel forms.
+            ime.setCursorRect(anchor.layout.x, anchor.layout.y, anchor.layout.w, anchor.layout.h);
+            return;
+        }
         // TSF mode: the anchor comes from the focused field's render
         // (zui.tsf.setAnchor) - the marker/caret-bar tree scan below goes
         // stale across newline/blink/scroll and must not override it.

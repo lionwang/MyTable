@@ -26,10 +26,14 @@ package-lock.json
 # Vendored prebuilt binaries. Their versions and SHA-256 checksums are pinned
 # in vendor/vendor.lock.json; fetch them with `node scripts/vendor.mjs fetch`.
 vendor/skia-binaries/*.lib
+vendor/skia-binaries/*.a
 vendor/skia-binaries/*.dat
 vendor/skia-binaries/bindings.rs
 vendor/duckdb/duckdb.lib
+vendor/duckdb/*.so
+vendor/duckdb/*.so.*
 vendor/duckdb/bin/
+vendor/duckdb/extensions/
 
 # Generated TSX bundles accidentally left beside the sources (the build now
 # writes them into .zig-cache)

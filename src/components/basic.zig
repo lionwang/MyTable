@@ -7,6 +7,7 @@
 //! (PNG / JPEG / WebP / ...), `data` carries encoded bytes directly.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const zui = @import("zui");
 const element_mod = zui.element;
 const ui = zui.widgets;
@@ -133,6 +134,7 @@ const generic_read: u32 = 0x80000000;
 const open_existing: u32 = 3;
 
 fn readImageFile(alloc: std.mem.Allocator, path: []const u8) ?[]u8 {
+    if (builtin.os.tag != .windows) return readImageFilePosix(alloc, path);
     const wpath = std.unicode.utf8ToUtf16LeAllocZ(alloc, path) catch return null;
     defer alloc.free(wpath);
     const handle = CreateFileW(wpath, generic_read, 1, null, open_existing, 0, w32_invalid);
@@ -148,6 +150,34 @@ fn readImageFile(alloc: std.mem.Allocator, path: []const u8) ?[]u8 {
         return null;
     }
     return buf[0..got];
+}
+
+fn readImageFilePosix(alloc: std.mem.Allocator, path: []const u8) ?[]u8 {
+    const path_z = alloc.allocSentinel(u8, path.len, 0) catch return null;
+    defer alloc.free(path_z);
+    @memcpy(path_z[0..path.len], path);
+    const fd = std.c.open(path_z.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true });
+    if (fd < 0) return null;
+    defer _ = std.c.close(fd);
+    var out: std.ArrayList(u8) = .empty;
+    var tmp: [8192]u8 = undefined;
+    while (true) {
+        const n = std.c.read(fd, &tmp, tmp.len);
+        if (n < 0) {
+            out.deinit(alloc);
+            return null;
+        }
+        if (n == 0) break;
+        if (out.items.len + @as(usize, @intCast(n)) > (64 << 20)) {
+            out.deinit(alloc);
+            return null;
+        }
+        out.appendSlice(alloc, tmp[0..@intCast(n)]) catch {
+            out.deinit(alloc);
+            return null;
+        };
+    }
+    return out.toOwnedSlice(alloc) catch null;
 }
 
 /// Read an image file once per path; later calls return the cached bytes.

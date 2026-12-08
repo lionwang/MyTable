@@ -4,9 +4,14 @@
 #include <cstring>
 #include <string>
 #include <algorithm> // std::min
+#ifdef _WIN32
 // NOMINMAX: windows.h's min/max macros clash with Skia's use of std::min/max.
 #define NOMINMAX
 #include <windows.h> // GetTickCount64, clipboard
+#else
+#include <ctime>
+#include <fontconfig/fontconfig.h>
+#endif
 
 // ---------------------------------------------------------------------------
 // CRT startup stubs.
@@ -21,6 +26,7 @@
 // semantically identical to the ones MSVC itself links in: the process is
 // initialized by the normal loader path and these routines are not needed.
 // ---------------------------------------------------------------------------
+#ifdef _MSC_VER
 extern "C" {
 void __acrt_initialize(void) {}
 void __acrt_uninitialize(void) {}
@@ -71,6 +77,10 @@ void zsk_init_crt(void) {
     _initterm(zsk_xc_a, zsk_xc_z);
 }
 }
+#else
+extern "C" void zsk_init_crt(void) {}
+#endif
+
 
 
 #include "include/core/SkBitmap.h"
@@ -95,9 +105,14 @@ void zsk_init_crt(void) {
 #include "include/gpu/ganesh/gl/GrGLDirectContext.h"
 #include "include/gpu/ganesh/gl/GrGLInterface.h"
 #include "include/gpu/ganesh/gl/GrGLTypes.h"
+#ifdef _WIN32
 #include "include/gpu/ganesh/gl/win/GrGLMakeWinInterface.h"
-#include "include/encode/SkPngEncoder.h"
 #include "include/ports/SkTypeface_win.h"
+#else
+#include "include/gpu/ganesh/gl/GrGLAssembleInterface.h"
+#include "include/ports/SkFontMgr_fontconfig.h"
+#endif
+#include "include/encode/SkPngEncoder.h"
 #include "modules/skparagraph/include/FontCollection.h"
 #include "modules/skparagraph/include/Paragraph.h"
 #include "modules/skparagraph/include/ParagraphBuilder.h"
@@ -151,8 +166,21 @@ struct zsk_paragraph {
 /* GPU context & surfaces                                              */
 /* ------------------------------------------------------------------ */
 
-ZSK_EXPORT zsk_context* zsk_context_create_gl(void) {
+#ifndef _WIN32
+static zsk_gl_get_proc g_get_proc = nullptr;
+static GrGLFuncPtr zskGlGetProc(void*, const char name[]) {
+    return g_get_proc ? (GrGLFuncPtr)g_get_proc(name) : nullptr;
+}
+#endif
+
+ZSK_EXPORT zsk_context* zsk_context_create_gl(zsk_gl_get_proc get_proc) {
+#ifdef _WIN32
+    (void)get_proc;
     auto iface = GrGLInterfaces::MakeWin();
+#else
+    g_get_proc = get_proc;
+    auto iface = GrGLMakeAssembledInterface(nullptr, zskGlGetProc);
+#endif
     if (!iface) return nullptr;
     auto ctx = GrDirectContexts::MakeGL(iface);
     if (!ctx) return nullptr;
@@ -188,7 +216,7 @@ ZSK_EXPORT zsk_surface* zsk_surface_wrap_gl(zsk_context* ctx, int width, int hei
 
 ZSK_EXPORT void zsk_surface_destroy(zsk_surface* s) { delete s; }
 
-// Copy the surface's pixels into gba (width*height*4 bytes, top-to-bottom).
+// Copy the surface's pixels into RGBA (width*height*4 bytes, top-to-bottom).
 // Returns 1 on success. Used by the render self-check.
 ZSK_EXPORT int zsk_surface_read_pixels(zsk_surface* s, void* rgba, int width, int height) {
     if (!s) return 0;
@@ -221,7 +249,13 @@ ZSK_EXPORT int zsk_encode_png(const void* rgba, int width, int height, const cha
 // Monotonic milliseconds since boot (GetTickCount64). Zig 0.16 dropped the
 // std.time wall clock in favor of the Io struct, so zui gets its clock here.
 ZSK_EXPORT uint64_t zsk_millis(void) {
+#ifdef _WIN32
     return GetTickCount64();
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
+#endif
 }
 
 /* ------------------------------------------------------------------ */
@@ -439,9 +473,18 @@ ZSK_EXPORT void zsk_image_size(const zsk_image* img, int* width, int* height) {
 /* Typography                                                          */
 /* ------------------------------------------------------------------ */
 
+static sk_sp<SkFontMgr> zskDefaultFontMgr() {
+#ifdef _WIN32
+    return SkFontMgr_New_DirectWrite();
+#else
+    // FontConfig owns the catalogue and the fallback chain (CJK, emoji).
+    return SkFontMgr_New_FontConfig(nullptr);
+#endif
+}
+
 ZSK_EXPORT zsk_fontcollection* zsk_fontcollection_create(void) {
     auto fc = sk_make_sp<skia::textlayout::FontCollection>();
-    fc->setDefaultFontManager(SkFontMgr_New_DirectWrite());
+    fc->setDefaultFontManager(zskDefaultFontMgr());
     auto* out = new (std::nothrow) zsk_fontcollection();
     if (!out) return nullptr;
     out->fc = fc;
@@ -457,7 +500,7 @@ ZSK_EXPORT zsk_typeface* zsk_typeface_make_from_file(const char* path) {
     // the system catalogue and decodes the bytes directly.
     // Same DirectWrite manager the font collection uses: makeFromData
     // decodes the bytes directly, bypassing the system catalogue.
-    auto tf = SkFontMgr_New_DirectWrite()->makeFromData(std::move(data));
+    auto tf = zskDefaultFontMgr()->makeFromData(std::move(data));
     if (!tf) return nullptr;
     auto* out = new (std::nothrow) zsk_typeface();
     if (!out) return nullptr;
@@ -625,6 +668,7 @@ ZSK_EXPORT int zsk_paragraph_rects_for_range(zsk_paragraph* p, unsigned start, u
     return n;
 }
 
+#ifdef _WIN32
 /* ------------------------------------------------------------------ */
 /* Clipboard                                                           */
 /* ------------------------------------------------------------------ */
@@ -702,6 +746,17 @@ ZSK_EXPORT size_t zsk_clipboard_get_text(char* out_utf8, size_t cap) {
     }
     return n;
 }
+
+#else
+// The Linux clipboard lives in zui's Wayland backend (wl_data_device); the
+// C ABI stays defined so Windows callers/tests link unchanged.
+ZSK_EXPORT int zsk_clipboard_locked(void) { return 0; }
+ZSK_EXPORT int zsk_clipboard_set_text(const char*, size_t) { return 0; }
+ZSK_EXPORT size_t zsk_clipboard_get_text(char* out_utf8, size_t cap) {
+    if (out_utf8 && cap) out_utf8[0] = '\0';
+    return 0;
+}
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Misc                                                                */

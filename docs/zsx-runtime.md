@@ -300,7 +300,7 @@ redirect (`zig build test > log.txt 2>&1`) when it trips the bug.
 
 ## Current scope
 
-Windows only (zui has no other backend yet), v0.1 of the component model:
+Windows and Ubuntu 26.04 Wayland, v0.1 of the component model:
 View/Text/Img/Input plus the HTML-style tags (`div`, `p`, `h1`..`h6`, `a`,
 `img`, `button`, `input`, `textarea`, `ul`/`ol`/`li`, `table`/`tr`/`td`/`th`,
 `hr`, `br` and the formatting runs — see [zsx.md](zsx.md)), `onPress` /

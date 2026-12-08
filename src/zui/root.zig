@@ -42,6 +42,7 @@
 //! ```
 
 const std = @import("std");
+const builtin = @import("builtin");
 
 /// The module version, bumped with breaking changes to the export surface.
 pub const version = "0.1.0";
@@ -62,14 +63,14 @@ pub const paint = @import("paint.zig");
 pub const app = @import("app.zig");
 pub const widgets = @import("widgets/widgets.zig");
 pub const tray = @import("tray.zig");
-/// Win32 IMM bindings: keep an IME's composition and candidate windows
-/// pinned to the caret (`setCaret`) and detect an active composition
-/// (`isComposing`). Windows only.
-pub const ime = @import("ime.zig");
-pub const tsf = @import("tsf.zig");
-/// Raw Win32 bindings (handles, icon loading, styles). Windows only; here
-/// for power users - e.g. `zui.win32.Icon` to build an icon for
-/// `Window.setIcon` from something other than `AppConfig.icon`.
+/// The input-method facade: IMM/TSF on Windows, text-input-v3 on Wayland.
+pub const ime = if (builtin.os.tag == .windows) @import("ime.zig") else @import("ime_wayland.zig");
+pub const tsf = if (builtin.os.tag == .windows) @import("tsf.zig") else @import("tsf_stub.zig");
+/// Wayland text-input and clipboard glue (no-op / unused on Windows).
+pub const wayland = @import("wayland.zig");
+/// Platform system services. On Windows this is the raw Win32 binding set
+/// (handles, icons, dialogs, HTTP); on Linux the same names are backed by
+/// POSIX / XDG-portal / libcurl implementations.
 pub const win32 = @import("win32.zig");
 
 pub const Window = window.Window;

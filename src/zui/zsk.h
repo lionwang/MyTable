@@ -26,8 +26,11 @@ typedef struct zsk_fontcollection zsk_fontcollection;
 typedef struct zsk_paragraph_builder zsk_paragraph_builder;
 typedef struct zsk_paragraph zsk_paragraph;
 
-// Creates a GrDirectContext bound to the current WGL OpenGL context.
-zsk_context* zsk_context_create_gl(void);
+// A GL function loader (GLFW's glfwGetProcAddress fits). On Windows the
+// WGL context is queried directly and `get_proc` is ignored; on Linux
+// Skia assembles its GL interface through it.
+typedef void* (*zsk_gl_get_proc)(const char* name);
+zsk_context* zsk_context_create_gl(zsk_gl_get_proc get_proc);
 void zsk_context_destroy(zsk_context*);
 // Frees all GPU resources held by the context.
 void zsk_context_purge_caches(zsk_context*);

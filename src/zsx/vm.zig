@@ -60,6 +60,9 @@ pub const Vm = struct {
     pub fn init() !Vm {
         const rt = q.JS_NewRuntime() orelse return error.OutOfMemory;
         errdefer q.JS_FreeRuntime(rt);
+        // QuickJS defaults to a small JS stack; the workbench's 100-row
+        // grids render/serialize deeper than that on Linux.
+        q.JS_SetMaxStackSize(rt, 8 * 1024 * 1024);
         const ctx = q.JS_NewContext(rt) orelse return error.OutOfMemory;
         return .{ .rt = rt, .ctx = ctx };
     }

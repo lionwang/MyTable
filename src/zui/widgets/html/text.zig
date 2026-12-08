@@ -115,7 +115,7 @@ const LinkState = struct {
 
 fn linkClick(data: *anyopaque, ev: *events.MouseEvent) void {
     const st: *LinkState = @ptrCast(@alignCast(data));
-    if (st.url_len > 0 and builtin.os.tag == .windows) {
+    if (st.url_len > 0) {
         _ = win32.openUrl(st.url[0..st.url_len]);
     }
     if (st.user) |h| h.func(h.data, ev);

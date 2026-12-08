@@ -613,7 +613,7 @@ fn dragOnMouse(p: *anyopaque, ev: *events.MouseEvent) void {
         return;
     }
     st.last_press_ms = now;
-    st.win.startDrag();
+    st.win.beginDrag(ev.x, ev.y);
 }
 
 /// Build the title bar element; the props are boxed in the per-frame arena.

@@ -49,10 +49,10 @@
 //! ```
 //!
 //! Layering: zsx depends on `zui` (public module) and `components` (the
-//! editor model behind `<Input>`); neither imports zsx. Windows only for
-//! now: the QuickJS objects are compiled with MSVC's cl.exe, exactly like
-//! the Skia wrapper (`zsk.cpp`), and zui itself only has a Win32/GLFW
-//! backend.
+//! editor model behind `<Input>`); neither imports zsx. Windows compiles
+//! the QuickJS objects with MSVC's cl.exe, exactly like the Skia wrapper;
+//! Linux compiles the same C sources with Zig's C compiler and links against
+//! the Wayland backend.
 
 const std = @import("std");
 

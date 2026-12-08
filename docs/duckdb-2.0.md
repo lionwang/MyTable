@@ -128,3 +128,42 @@ zig build test
 
 `duckdb-ext/vendor-duckdb-2.0.0/` 保留了升级前的 dll/lib/头文件，回滚时
 直接拷回 `vendor/duckdb/` 即可。
+
+## Linux（Ubuntu 26.04，Wayland）
+
+Linux 不重建 DuckDB 本体，而是使用 **官方 v2.0.1 Linux 共享库** +
+钉版的 **loadable extensions**：
+
+- `duckdb-shared-libs-linux-amd64.tar.gz` → `vendor/duckdb/libduckdb.so`
+- `extensions.duckdb.org/v2.0.1/linux_amd64/`
+  - `httpfs`
+  - `mysql_scanner`
+  - `postgres_scanner`
+  - `excel`
+- `json` / `parquet` / `icu` 已静态内置于官方共享库。
+
+`scripts/vendor.mjs fetch` 在 Linux 上自动下载并校验这些文件；文件哈希
+固定在 `vendor/vendor.lock.json` 的 `duckdb.linux.files`。运行时
+`src/engine/engine.zig` 会：
+
+```sql
+SET extension_directory='<exe_dir>/extensions'; -- 安装后是 /usr/lib/mytable/extensions
+LOAD httpfs;
+LOAD mysql_scanner;
+LOAD postgres_scanner;
+LOAD excel;
+```
+
+安装目录结构：
+
+```
+/usr/lib/mytable/
+  libduckdb.so
+  extensions/v2.0.1/linux_amd64/*.duckdb_extension
+```
+
+**Elasticsearch**：`duckdb-elasticsearch` 目前没有 DuckDB 2.0.1 Linux
+预编译包，其最新源码使用的新版 DuckDB C++ API 与 2.0.1 不兼容，因此
+Linux 包暂不含该扩展；Windows 构建仍保留。若需要，可针对 2.0.1 单独
+打补丁编译后放入同一扩展目录，并把文件名加入
+`src/engine/engine.zig` 的 `LOAD` 列表。
